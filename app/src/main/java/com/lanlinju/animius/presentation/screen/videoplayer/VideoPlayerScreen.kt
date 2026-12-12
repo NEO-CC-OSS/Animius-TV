@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -96,7 +97,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import android.view.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -125,8 +125,8 @@ import com.anime.danmaku.api.DanmakuPresentation
 import com.anime.danmaku.api.DanmakuSession
 import com.anime.danmaku.ui.DanmakuHost
 import com.anime.danmaku.ui.rememberDanmakuHostState
-import com.lanlinju.animius.domain.model.DanmakuResult
 import com.lanlinju.animius.R
+import com.lanlinju.animius.domain.model.DanmakuResult
 import com.lanlinju.animius.domain.model.Episode
 import com.lanlinju.animius.domain.model.Video
 import com.lanlinju.animius.presentation.component.Forward85
@@ -138,6 +138,7 @@ import com.lanlinju.animius.presentation.theme.padding
 import com.lanlinju.animius.util.KEY_AUTO_CONTINUE_PLAY_ENABLED
 import com.lanlinju.animius.util.KEY_AUTO_ORIENTATION_ENABLED
 import com.lanlinju.animius.util.KEY_DANMAKU_CONFIG_DATA
+import com.lanlinju.animius.util.adFilterPolicyFor
 import com.lanlinju.animius.util.isAndroidTV
 import com.lanlinju.animius.util.isTabletDevice
 import com.lanlinju.animius.util.isWideScreen
@@ -150,9 +151,9 @@ import com.lanlinju.videoplayer.VideoPlayerControl
 import com.lanlinju.videoplayer.VideoPlayerState
 import com.lanlinju.videoplayer.prettyVideoTimestamp
 import com.lanlinju.videoplayer.rememberVideoPlayerState
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.milliseconds
 
 private val Speeds = arrayOf(
     "0.5X" to 0.5f,
@@ -180,6 +181,10 @@ fun VideoPlayScreen(
 ) {
     val animeVideoState by viewModel.videoState.collectAsStateWithLifecycle()
     val danmakuEnabled by viewModel.danmakuEnabled.collectAsStateWithLifecycle()
+    val adFilterEnabled by viewModel.adFilterEnabled.collectAsStateWithLifecycle()
+    val adFilterHeuristicEnabled by viewModel.adFilterHeuristicEnabled.collectAsStateWithLifecycle()
+    // 逃生口：本集关闭去广告（按集 URL 记，换集自动恢复）
+    var adFilterDisabledEpisodeUrl by remember { mutableStateOf<String?>(null) }
     val danmakuSession by viewModel.danmakuSession.collectAsStateWithLifecycle()
     val danmakuStatus by viewModel.danmakuStatus.collectAsStateWithLifecycle()
     val sourceNotice by viewModel.sourceNotice.collectAsStateWithLifecycle()
@@ -263,6 +268,13 @@ fun VideoPlayScreen(
                     videoPosition = video.lastPlayPosition,
                     playerState = playerState,
                     headers = video.headers,
+                    adFilterPolicy = adFilterPolicyFor(
+                        mode = viewModel.currentSourceMode,
+                        enabled = adFilterEnabled &&
+                            adFilterDisabledEpisodeUrl != video.episodeUrl,
+                        heuristicEnabled = adFilterHeuristicEnabled,
+                    ),
+                    adFilterLabel = viewModel.currentSourceName.orEmpty(),
                     // TV 直控模式：进播放器不自动唤起控制栏（用户要求），手机端保持原行为
                     showControllerOnStart = !isTv,
                     onBackPress = { handleBackPress(playerState, onBackClick, view, activity, lastBackPressAtMs, { backHintVisible = true }) },
@@ -312,7 +324,16 @@ fun VideoPlayScreen(
                                 video = video,
                                 isAutoContinuePlayEnabled = isAutoContinuePlayEnabled,
                                 onAutoContinuePlayClick = { isAutoContinuePlayEnabled = it },
-                                onForwardClick = { playerState.control.skip(85000) }
+                                onForwardClick = { playerState.control.skip(85000) },
+                                adFilterEnabled = adFilterEnabled,
+                                onAdFilterClick = { viewModel.setAdFilterEnabled(it) },
+                                adFilterHeuristicEnabled = adFilterHeuristicEnabled,
+                                onAdFilterHeuristicClick = {
+                                    viewModel.setAdFilterHeuristicEnabled(it)
+                                },
+                                onDisableAdFilterThisEpisodeClick = {
+                                    adFilterDisabledEpisodeUrl = video.episodeUrl
+                                },
                             )
                         },
                         onDanmakuClick = { viewModel.setEnabledDanmaku(it) },
@@ -763,7 +784,12 @@ private fun OptionsContent(
     video: Video,
     isAutoContinuePlayEnabled: Boolean,
     onAutoContinuePlayClick: (Boolean) -> Unit,
-    onForwardClick: () -> Unit = {}
+    onForwardClick: () -> Unit = {},
+    adFilterEnabled: Boolean = true,
+    onAdFilterClick: (Boolean) -> Unit = {},
+    adFilterHeuristicEnabled: Boolean = false,
+    onAdFilterHeuristicClick: (Boolean) -> Unit = {},
+    onDisableAdFilterThisEpisodeClick: () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     Row {
@@ -813,6 +839,43 @@ private fun OptionsContent(
                         onAutoContinuePlayClick(!isAutoContinuePlayEnabled)
                     }
                 )
+
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.ad_filter),
+                            color = if (adFilterEnabled) MaterialTheme.colorScheme.primary else Color.Black
+                        )
+                    },
+                    onClick = {
+                        onAdFilterClick(!adFilterEnabled)
+                    }
+                )
+
+                if (adFilterEnabled) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.ad_filter_heuristic),
+                                color = if (adFilterHeuristicEnabled) MaterialTheme.colorScheme.primary else Color.Black
+                            )
+                        },
+                        onClick = {
+                            onAdFilterHeuristicClick(!adFilterHeuristicEnabled)
+                        }
+                    )
+
+                    // 逃生口：误杀时一键关本集去广告并从当前进度重播
+                    DropdownMenuItem(
+                        text = {
+                            Text(text = stringResource(R.string.ad_filter_disable_episode))
+                        },
+                        onClick = {
+                            expanded = false
+                            onDisableAdFilterThisEpisodeClick()
+                        }
+                    )
+                }
             }
         }
     }

@@ -1,9 +1,11 @@
 package com.lanlinju.download.core
 
+import android.util.Log
 import com.lanlinju.download.utils.closeQuietly
+import com.lanlinju.hlsfilter.M3u8AdFilter
 import java.net.URI
 
-class M3u8Parser(param: DownloadParam) {
+class M3u8Parser(private val param: DownloadParam) {
 
     private var uri: URI
     private var originalUrl: String
@@ -99,6 +101,30 @@ class M3u8Parser(param: DownloadParam) {
         return iv
     }
 
+    private fun filterAds(lines: List<String>, m3u8Url: String): List<String> {
+        val policy = param.adFilterPolicy ?: return lines
+        if (!policy.enabled) return lines
+        val result = runCatching {
+            M3u8AdFilter.filter(
+                text = lines.joinToString("\n"),
+                baseUri = m3u8Url,
+                policy = policy,
+            )
+        }.getOrNull() ?: return lines
+        if (result.fallbackToOriginal) {
+            if (result.fuseTriggered) {
+                Log.w("HlsAdFilter", "下载去广告保险丝触发、整份放行 reason=${result.fuseReason}")
+            }
+            return lines
+        }
+        Log.i(
+            "HlsAdFilter",
+            "下载去广告 删${result.removedSegments}片/${"%.1f".format(result.removedDuration)}s " +
+                "组=${result.removedGroups.map { it.group to it.reasons }}"
+        )
+        return result.text.split("\n")
+    }
+
     suspend fun parseM3u8(m3u8Url: String, config: DownloadConfig) {
         val response = config.request(m3u8Url, emptyMap())
         try {
@@ -114,7 +140,11 @@ class M3u8Parser(param: DownloadParam) {
                 return
             }
 
-            lines.forEach { line ->
+            // 去广告：与播放端共用过滤核心。过滤异常/保险丝/门槛一律放行原文，
+            // 绝不因去广告让下载失败。master 已在上面递归处理，这里只过滤 media 清单。
+            val effectiveLines = filterAds(lines, m3u8Url)
+
+            effectiveLines.forEach { line ->
                 if (!line.startsWith("#")) {
                     parseTsUrl(line)
                 } else {

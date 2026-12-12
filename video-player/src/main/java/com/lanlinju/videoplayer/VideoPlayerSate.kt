@@ -216,6 +216,11 @@ class VideoPlayerStateImpl(
         isLoading.value = loading
     }
 
+    override fun clearError() {
+        isError.value = false
+        isLoading.value = true
+    }
+
     private var pollVideoPositionJob: Job? = null
     private var controlUiLastInteractionMs = 0L
 
@@ -511,6 +516,9 @@ interface VideoPlayerState {
     val control: VideoPlayerControl
 
     fun setLoading(loading: Boolean)
+
+    /** 清除错误态并回到加载中（去广告自动回退重播时用，避免错误页闪现）。 */
+    fun clearError()
 
     fun onChangeVolume(value: Float)
     fun onChangeBrightness(value: Float)

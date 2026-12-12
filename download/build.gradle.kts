@@ -34,6 +34,8 @@ kotlin {
 }
 
 dependencies {
+    // AdFilterPolicy 出现在 DownloadParam 公开签名里，用 api 透传
+    api(project(":hls-filter"))
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)

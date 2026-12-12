@@ -21,11 +21,15 @@ import com.lanlinju.animius.domain.repository.AnimeRepository
 import com.lanlinju.animius.domain.repository.RoomRepository
 import com.lanlinju.animius.domain.usecase.GetAnimeDetailUseCase
 import com.lanlinju.animius.presentation.navigation.Screen
+import com.lanlinju.animius.util.KEY_AD_FILTER_ENABLED
+import com.lanlinju.animius.util.KEY_AD_FILTER_HEURISTIC_ENABLED
 import com.lanlinju.animius.util.KEY_USE_DOWNLOAD_DIRECTORY
 import com.lanlinju.animius.util.Resource
 import com.lanlinju.animius.util.SourceMode
+import com.lanlinju.animius.util.adFilterPolicyFor
 import com.lanlinju.animius.util.log
 import com.lanlinju.animius.util.onSuccess
+import com.lanlinju.animius.util.preferenceForBoolean
 import com.lanlinju.animius.util.preferences
 import com.lanlinju.download.download
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -365,9 +369,19 @@ class AnimeDetailViewModel @Inject constructor(
                     val downloadDetail =
                         download.downloadDetails.first().copy(downloadUrl = videoUrl)
                     roomRepository.addDownload(download.copy(downloadDetails = listOf(downloadDetail)))
-                    // 开始下载视频
-                    GlobalScope.download(videoUrl, saveName = file.name, savePath = file.parent!!)
-                        .start()
+                    // 开始下载视频（去广告策略与播放端一致，按当前源选）
+                    GlobalScope.download(
+                        videoUrl,
+                        saveName = file.name,
+                        savePath = file.parent!!,
+                        adFilterPolicy = adFilterPolicyFor(
+                            mode = mode,
+                            enabled = preferenceForBoolean(KEY_AD_FILTER_ENABLED, true),
+                            heuristicEnabled = preferenceForBoolean(
+                                KEY_AD_FILTER_HEURISTIC_ENABLED, false
+                            ),
+                        ),
+                    ).start()
                 }
         }
     }

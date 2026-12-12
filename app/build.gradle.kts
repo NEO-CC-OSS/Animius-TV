@@ -18,8 +18,8 @@ android {
         applicationId = "com.lanlinju.animius"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = compileSdk
-        versionCode = 43
-        versionName = "2.0.0-tv.1"
+        versionCode = 44
+        versionName = "2.0.0-tv.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -105,6 +105,7 @@ dependencies {
     implementation(project(":video-player"))
     implementation(project(":download"))
     implementation(project(":danmaku"))
+    implementation(project(":hls-filter"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

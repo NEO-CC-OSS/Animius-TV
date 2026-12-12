@@ -47,20 +47,24 @@ import com.lanlinju.animius.presentation.component.PopupMenuListItem
 import com.lanlinju.animius.presentation.component.StateHandler
 import com.lanlinju.animius.presentation.navigation.PlayerParameters
 import com.lanlinju.animius.util.CROSSFADE_DURATION
+import com.lanlinju.animius.util.KEY_AD_FILTER_ENABLED
+import com.lanlinju.animius.util.KEY_AD_FILTER_HEURISTIC_ENABLED
 import com.lanlinju.animius.util.VIDEO_ASPECT_RATIO
+import com.lanlinju.animius.util.adFilterPolicyFor
+import com.lanlinju.animius.util.preferenceForBoolean
 import com.lanlinju.animius.util.toast
 import com.lanlinju.download.Progress
+import com.lanlinju.download.State as DownloadSate
 import com.lanlinju.download.core.DownloadTask
 import com.lanlinju.download.download
 import com.lanlinju.download.utils.formatSize
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
-import java.io.File
-import com.lanlinju.download.State as DownloadSate
 
 @Composable
 fun DownloadDetailScreen(
@@ -312,7 +316,14 @@ fun rememberDownloaderState(
     val downloadTask = GlobalScope.download(
         url = url,
         saveName = file.name,
-        savePath = file.parent!!
+        savePath = file.parent!!,
+        // 续传时源站身份不在此层，按全局设置选策略（当前各源策略一致）；
+        // 与旧断点分片数不一致时下载器会整集重下，不会错位合并。
+        adFilterPolicy = adFilterPolicyFor(
+            mode = null,
+            enabled = preferenceForBoolean(KEY_AD_FILTER_ENABLED, true),
+            heuristicEnabled = preferenceForBoolean(KEY_AD_FILTER_HEURISTIC_ENABLED, false),
+        ),
     )
     DownloaderSateImpl(
         downloadTask = downloadTask,

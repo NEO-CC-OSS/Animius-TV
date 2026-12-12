@@ -38,6 +38,8 @@ kotlin {
 }
 
 dependencies {
+    // AdFilterPolicy 出现在 VideoPlayer 公开签名里，用 api 透传
+    api(project(":hls-filter"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.ui)
     implementation(libs.androidx.material3)

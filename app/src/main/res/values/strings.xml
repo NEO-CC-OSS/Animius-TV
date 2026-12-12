@@ -165,6 +165,9 @@
 
     <string name="use_download_directory">使用Download目录</string>
     <string name="auto_continue_play">自动连播</string>
+    <string name="ad_filter">源站去广告</string>
+    <string name="ad_filter_heuristic">去广告启发式（实验）</string>
+    <string name="ad_filter_disable_episode">本集关闭去广告重播</string>
     <string name="auto_play_next">%1$ds后自动播放下一集...</string>
 
     <!-- tv.7 切片 2：元数据详情 + 自动选源 -->

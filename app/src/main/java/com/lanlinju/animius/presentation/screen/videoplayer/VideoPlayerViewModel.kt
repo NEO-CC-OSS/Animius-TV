@@ -20,6 +20,8 @@ import com.lanlinju.animius.domain.repository.DanmakuRepository
 import com.lanlinju.animius.domain.repository.RoomRepository
 import com.lanlinju.animius.presentation.navigation.PlayerParameters
 import com.lanlinju.animius.presentation.navigation.Screen
+import com.lanlinju.animius.util.KEY_AD_FILTER_ENABLED
+import com.lanlinju.animius.util.KEY_AD_FILTER_HEURISTIC_ENABLED
 import com.lanlinju.animius.util.KEY_DANMAKU_ENABLED
 import com.lanlinju.animius.util.Resource
 import com.lanlinju.animius.util.Result
@@ -56,6 +58,15 @@ class VideoPlayerViewModel @Inject constructor(
         MutableStateFlow(preferences.getBoolean(KEY_DANMAKU_ENABLED, false))
     val danmakuEnabled = _danmakuEnabled.asStateFlow()
 
+    // m3u8 去广告：强信号默认开；启发式默认关（电视实测后再评估）
+    private val _adFilterEnabled =
+        MutableStateFlow(preferences.getBoolean(KEY_AD_FILTER_ENABLED, true))
+    val adFilterEnabled = _adFilterEnabled.asStateFlow()
+
+    private val _adFilterHeuristicEnabled =
+        MutableStateFlow(preferences.getBoolean(KEY_AD_FILTER_HEURISTIC_ENABLED, false))
+    val adFilterHeuristicEnabled = _adFilterHeuristicEnabled.asStateFlow()
+
     private val _danmakuSession = MutableStateFlow<DanmakuSession?>(null)
     val danmakuSession = _danmakuSession.asStateFlow()
 
@@ -77,6 +88,10 @@ class VideoPlayerViewModel @Inject constructor(
     // 当前播放源名（TV 控制条展示）
     val currentSourceName: String?
         get() = mode?.name
+
+    /** 当前播放源（去广告按源选策略用；自动换源后随 mode 更新）。 */
+    val currentSourceMode: SourceMode?
+        get() = mode
 
     /** 当前番剧标题：失败页「去搜索」用 */
     val currentTitle: String
@@ -355,6 +370,18 @@ class VideoPlayerViewModel @Inject constructor(
                 "DANMAKU title=${video.title} ep=${video.episodeName} result=${result::class.simpleName}".log("BehaviorTrace")
             }
         }
+    }
+
+    /** 设置去广告是否启用（强信号层）。 */
+    fun setAdFilterEnabled(enabled: Boolean) {
+        _adFilterEnabled.value = enabled
+        preferences.edit { putBoolean(KEY_AD_FILTER_ENABLED, enabled) }
+    }
+
+    /** 设置去广告启发式层是否启用（实验，默认关）。 */
+    fun setAdFilterHeuristicEnabled(enabled: Boolean) {
+        _adFilterHeuristicEnabled.value = enabled
+        preferences.edit { putBoolean(KEY_AD_FILTER_HEURISTIC_ENABLED, enabled) }
     }
 
     /**

@@ -26,6 +26,10 @@ const val KEY_THEME_MODE = "themeMode"
 const val KEY_DYNAMIC_COLOR = "dynamicColor"
 const val KEY_DYNAMIC_IMAGE_COLOR = "dynamicImageColor"
 
+// m3u8 去广告（强信号默认开；启发式默认关，电视实测后再评估默认开）
+const val KEY_AD_FILTER_ENABLED = "adFilterEnabled"
+const val KEY_AD_FILTER_HEURISTIC_ENABLED = "adFilterHeuristicEnabled"
+
 // danmaku
 const val KEY_DANMAKU_ENABLED = "danmakuEnabled"
 const val KEY_DANMAKU_CONFIG_DATA = "danmakuConfigData"

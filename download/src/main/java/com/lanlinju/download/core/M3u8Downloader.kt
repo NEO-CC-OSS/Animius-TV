@@ -1,5 +1,6 @@
 package com.lanlinju.download.core
 
+import android.util.Log
 import com.lanlinju.download.helper.Default.RANGE_CHECK_HEADER
 import com.lanlinju.download.utils.decrypt
 import com.lanlinju.download.utils.handleFormat
@@ -81,10 +82,24 @@ class M3u8Downloader(coroutineScope: CoroutineScope) : BaseDownloader(coroutineS
         if (file.exists()) {
             alreadyDownloaded = true
         } else {
-            if (tmpFile.exists()) {
+            // 断点续传校验：tmp 记账的分片总数必须与本次清单一致。
+            // 去广告开关变化、源站重新切片都会改变分片数/顺序，此时按旧索引续传
+            // 会把错位分片合并进文件（甚至越界），必须整任务重下。
+            val resumeValid = if (tmpFile.exists()) {
                 rangeTmpFile = RangeTmpFile(tmpFile)
-                rangeTmpFile.read()
+                runCatching { rangeTmpFile.read() }.isSuccess &&
+                    rangeTmpFile.isValid(totalSize, tsUrlList.size.toLong())
             } else {
+                false
+            }
+            if (!resumeValid) {
+                if (tmpFile.exists()) {
+                    Log.w("HlsAdFilter", "下载分片总数变化或 tmp 损坏，丢弃断点整集重下")
+                    // 清掉旧分片残留，避免与新索引混杂
+                    file.parentFile?.listFiles { f ->
+                        f.name.startsWith("${file.name}-") && f.name.endsWith(".ts")
+                    }?.forEach { it.delete() }
+                }
                 tmpFile.recreate()
                 shadowFile.recreate()
                 rangeTmpFile = RangeTmpFile(tmpFile)

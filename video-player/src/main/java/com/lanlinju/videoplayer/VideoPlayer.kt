@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -26,6 +30,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import com.lanlinju.hlsfilter.AdFilterPolicy
 import kotlin.math.abs
 
 @JvmInline
@@ -41,6 +48,14 @@ value class ResizeMode private constructor(val value: Int) {
         val FixedRatio_4_3 = ResizeMode(7)
     }
 }
+
+/** 疑似去广告过滤所致的解析类错误码：触发禁用过滤自动重播一次。 */
+private val AD_FILTER_FALLBACK_ERROR_CODES = setOf(
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+)
 
 private fun Modifier.adaptiveLayout(
     aspectRatio: Float,
@@ -224,6 +239,10 @@ fun VideoPlayer(
     videoPosition: Long,
     playerState: VideoPlayerState,
     headers: Map<String, String> = emptyMap(),
+    /** m3u8 去广告策略（默认关闭；播放页按源站与设置传入）。 */
+    adFilterPolicy: AdFilterPolicy = AdFilterPolicy(enabled = false),
+    /** 去广告日志标识（源站名）。 */
+    adFilterLabel: String = "",
     lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current,
     /** 进入播放器/从后台回来时是否自动唤起控制栏（TV 直控模式传 false） */
     showControllerOnStart: Boolean = true,
@@ -254,12 +273,42 @@ fun VideoPlayer(
         }
     }
 
-    LaunchedEffect(url) {
-        playerState.player.setVideoUrl(url, headers)
-        playerState.player.prepare()
-        playerState.player.seekTo(videoPosition)
-        playerState.player.playWhenReady = true
-        if (showControllerOnStart) playerState.showControlUi()
+    // 去广告播放层回退：过滤开启时若出现清单/容器解析类错误（疑似过滤所致），
+    // 自动禁用过滤重播同一 URL 一次。网络类错误不触发——已有长重试窗口，
+    // 且与过滤无关，触发只会让死链失败得更慢。策略被用户切换时重置回退状态。
+    var adFilterFallback by remember(url, adFilterPolicy) { mutableStateOf(false) }
+    val effectiveAdFilterPolicy =
+        if (adFilterFallback) adFilterPolicy.copy(enabled = false) else adFilterPolicy
+
+    DisposableEffect(playerState.player, url, effectiveAdFilterPolicy) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (effectiveAdFilterPolicy.enabled &&
+                    error.errorCode in AD_FILTER_FALLBACK_ERROR_CODES
+                ) {
+                    adFilterFallback = true
+                }
+            }
+        }
+        playerState.player.addListener(listener)
+        onDispose { playerState.player.removeListener(listener) }
+    }
+
+    // 同一 URL 因策略变化（逃生口/开关/自动回退）重载时，从当前进度续播；
+    // 换集（URL 变化）用传入的历史进度。
+    var loadedUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(url, effectiveAdFilterPolicy) {
+        val player = playerState.player
+        val isReload = loadedUrl == url
+        val resumePosition = if (isReload) player.currentPosition else videoPosition
+        val resumePlayWhenReady = if (isReload) player.playWhenReady else true
+        if (isReload) playerState.clearError()
+        player.setVideoUrl(url, headers, effectiveAdFilterPolicy, adFilterLabel)
+        player.prepare()
+        player.seekTo(resumePosition)
+        player.playWhenReady = resumePlayWhenReady
+        loadedUrl = url
+        if (!isReload && showControllerOnStart) playerState.showControlUi()
     }
 
     BackHandler {

@@ -12,10 +12,12 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.lanlinju.hlsfilter.AdFilterPolicy
 import java.io.File
 import java.net.ConnectException
 import java.net.SocketException
@@ -217,21 +219,49 @@ internal fun loadErrorHandlingPolicy(): LoadErrorHandlingPolicy {
     }
 }
 
+/** 与 [mediaItemCreator] 一致的 m3u8 判定。 */
+internal fun isHlsUrl(url: String): Boolean = url.contains(".m3u8")
+
 @OptIn(UnstableApi::class)
-internal fun mediaSourceCreator(url: String, headers: Map<String, String>): MediaSource {
+internal fun mediaSourceCreator(
+    url: String,
+    headers: Map<String, String>,
+    adFilterPolicy: AdFilterPolicy,
+    adFilterLabel: String,
+): MediaSource {
     val dataSourceFactory = loadHttpDataSourceFactory(headers)
-    val videoSource: MediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-        .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy())
-        .createMediaSource(mediaItemCreator(url))
-    return videoSource
+    // m3u8 一律显式 HLS 路径：挂广告过滤 parser factory，headers 透传到 DataSource。
+    // 旧实现 headers 非空时走 ProgressiveMediaSource，解析不了 m3u8（五源不传
+    // headers 才没暴露）；mp4 等渐进式媒体保持原路径。
+    return if (isHlsUrl(url)) {
+        HlsMediaSource.Factory(dataSourceFactory)
+            .setPlaylistParserFactory(
+                FilteringHlsPlaylistParserFactory(adFilterPolicy, adFilterLabel)
+            )
+            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy())
+            .createMediaSource(mediaItemCreator(url))
+    } else {
+        ProgressiveMediaSource.Factory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy())
+            .createMediaSource(mediaItemCreator(url))
+    }
 }
 
 @OptIn(UnstableApi::class)
-internal fun ExoPlayer.setVideoUrl(url: String, headers: Map<String, String>) {
-    if (headers.isEmpty()) {
-        setMediaItem(mediaItemCreator(url))
-    } else {
-        setMediaSource(mediaSourceCreator(url, headers))
+internal fun ExoPlayer.setVideoUrl(
+    url: String,
+    headers: Map<String, String>,
+    adFilterPolicy: AdFilterPolicy = AdFilterPolicy(enabled = false),
+    adFilterLabel: String = "",
+) {
+    when {
+        // 本地文件（下载的 mp4 等）保持原路径
+        url.contains("/storage/emulated") -> setMediaItem(mediaItemCreator(url))
+        // 远程 m3u8 显式 HLS（去广告 + headers）；带 headers 的渐进式媒体同样显式组装
+        isHlsUrl(url) || headers.isNotEmpty() ->
+            setMediaSource(mediaSourceCreator(url, headers, adFilterPolicy, adFilterLabel))
+        // 其余远程媒体保持 DefaultMediaSourceFactory 原行为
+        else -> setMediaItem(mediaItemCreator(url))
     }
 }
 
