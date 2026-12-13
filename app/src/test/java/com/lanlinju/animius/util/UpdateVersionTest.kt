@@ -24,6 +24,16 @@ class UpdateVersionTest {
     }
 
     @Test
+    fun plainSemverIsAcceptedAfterTvScheme() {
+        // 2026-12-13 起版本号放宽：2.1.0 这类普通版本也能被更新检查识别
+        assertTrue(isNewerTvVersion("v2.1.0", "2.0.0-tv.2"))
+        assertTrue(isNewerTvVersion("2.1.0", "2.0.0-tv.2"))
+        assertTrue(isNewerTvVersion("v2.1.1", "2.1.0"))
+        assertFalse(isNewerTvVersion("v2.1.0", "2.1.0"))
+        assertFalse(isNewerTvVersion("v2.0.9", "2.1.0"))
+    }
+
+    @Test
     fun malformedTagsAreIgnored() {
         assertFalse(isNewerTvVersion("", "1.3.5-tv.4"))
         assertFalse(isNewerTvVersion("v1.3.5-tv.x", "1.3.5-tv.4"))

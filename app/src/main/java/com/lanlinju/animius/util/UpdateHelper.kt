@@ -59,9 +59,13 @@ sealed interface UpdateDownloadResult {
 /**
  * 判断线上 tag 是否比本地版本更新。
  *
- * 版本格式：`v1.3.5-tv.N` ↔ `1.3.5-tv.N`。只认本项目带 `-tv.` 的发布版，
- * 避免把上游同基础版本（`v1.3.5`，签名不同装不上）误判为更新。
- * 基础版本按数字段比较，相同再比 tv 序号；线上不高于本地时一律不提示。
+ * 版本格式（2026-12-13 起放宽）：
+ * - `v2.1.0` ↔ `2.1.0`（普通语义化版本，下个正式版开始使用）；
+ * - `v1.3.5-tv.N` ↔ `1.3.5-tv.N`（历史 TV 序号版本，继续兼容）。
+ *
+ * 基础版本按数字段比较，相同再比 tv 序号：普通版本按 `tv = -1` 处理，
+ * 即同基础版本下 `2.1.0` < `2.1.0-tv.1`——这样上游同版本 `v1.3.5`
+ * （无 -tv 后缀、签名不同装不上）不会被误判为更新。线上不高于本地时一律不提示。
  */
 fun isNewerTvVersion(remoteTag: String, localVersionName: String): Boolean {
     val remote = parseTvVersion(remoteTag) ?: return false
@@ -73,9 +77,10 @@ private data class TvVersion(val base: List<Int>, val tv: Int)
 
 private fun parseTvVersion(raw: String): TvVersion? {
     val text = raw.trim().removePrefix("v")
-    val match = Regex("""^(\d+(?:\.\d+)*)-tv\.(\d+)$""").find(text) ?: return null
+    val match = Regex("""^(\d+(?:\.\d+)*)(?:-tv\.(\d+))?$""").find(text) ?: return null
     val base = match.groupValues[1].split('.').map { it.toIntOrNull() ?: return null }
-    val tv = match.groupValues[2].toIntOrNull() ?: return null
+    // 无 -tv 后缀：按 tv = -1 处理，同基础版本下排在所有 -tv.N 之前
+    val tv = match.groupValues[2].toIntOrNull() ?: -1
     return TvVersion(base, tv)
 }
 
