@@ -18,7 +18,7 @@ internal class CmsDomainException(
  * 规则：
  * - 首个候选必试；之后任何失败（连接超时/DNS/重置/挑战页/读超时）都换下一个，
  *   最多 [maxFallbackCandidates] 个；总耗时由调用方 10 s 预算封顶；
- * - 连接阶段超时在 [CmsSource] 侧单独压到 3 s，死域名不会吃满整个预算；
+ * - 连接阶段超时在 [CmsSource] 侧单独压到 2.5 s，死域名不会吃满整个预算；
  * - 首批候选全挂后给一次「二次机会」[onExhausted]（用于按需拉远程域名清单），
  *   额外候选同样受 [maxFallbackCandidates] 约束；
  * - 成功即返回，由调用方把 `baseUrl` 换成实际成功的域名（后续详情/取址才会拼新域名）；

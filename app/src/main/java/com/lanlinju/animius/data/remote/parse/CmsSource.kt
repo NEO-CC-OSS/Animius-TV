@@ -177,11 +177,11 @@ abstract class CmsSource : AnimeSource {
         internal const val SIMPLE_UA = "Mozilla/5.0"
 
         /**
-         * 连接阶段单独收紧到 3 s：DNS 污染/死域名会卡在 TCP 连接，
-         * 只有把连接超时压短，域名顺延才有预算在 10 s 总预算内试完 3 个候选。
-         * 读超时仍按 [REQUEST_TIMEOUT_MS] 走。
+         * 连接阶段单独收紧到 2.5 s：DNS 污染/死域名会卡在 TCP 连接，
+         * 只有把连接超时压短，域名顺延才有预算在 10 s 总预算内试完 3 个候选
+         * （3×2.5s 后仍留 2.5s 给最后一个候选响应）。读超时仍按 [REQUEST_TIMEOUT_MS] 走。
          */
-        internal const val CONNECT_TIMEOUT_MS = 3_000L
+        internal const val CONNECT_TIMEOUT_MS = 2_500L
         internal const val REQUEST_TIMEOUT_MS = 10_000L
 
         /**
