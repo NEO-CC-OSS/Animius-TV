@@ -1,20 +1,25 @@
 {
  "schema": 1,
- "updated_at": "2026-12-12T10:35:16Z",
+ "updated_at": "2026-12-13T01:59:44Z",
  "sources": {
   "Lz": {
    "domains": [
+    "https://hhzyapi.com/",
+    "https://api.guangsuapi.com/",
     "https://cj.lziapi.com/"
    ]
   },
   "Bf": {
    "domains": [
-    "https://bfzyapi.com/",
-    "https://app.bfzyapi.com/"
+    "https://api.guangsuapi.com/",
+    "https://api.apibdzy.com/",
+    "https://bfzyapi.com/"
    ]
   },
   "Md": {
    "domains": [
+    "https://api.apibdzy.com/",
+    "https://hhzyapi.com/",
     "https://www.mdzyapi.com/"
    ]
   }
