@@ -122,7 +122,10 @@ class M3u8Parser(private val param: DownloadParam) {
             "下载去广告 删${result.removedSegments}片/${"%.1f".format(result.removedDuration)}s " +
                 "组=${result.removedGroups.map { it.group to it.reasons }}"
         )
-        return result.text.split("\n")
+        // filter 输出的文本以换行结尾，Kotlin split 会保留末尾空串；空行会被下面
+        // 的 `!line.startsWith("#")` 当成分片 URI（解析成目录地址）而多下一个分片，
+        // 必须剔除空行。原清单里的空行同理。
+        return result.text.split("\n").filter { it.isNotBlank() }
     }
 
     suspend fun parseM3u8(m3u8Url: String, config: DownloadConfig) {
