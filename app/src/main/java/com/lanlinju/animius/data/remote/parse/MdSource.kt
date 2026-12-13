@@ -7,11 +7,16 @@ import com.lanlinju.animius.util.getDefaultDomain
  *
  * 2026-10-22 实测：35 部样本合并命中 8/35、主干名补救 18/35，明文直链 8/8、
  * 平均 359 ms、动漫库存 4526；与量子/暴风共用同一套上游资源库，作为第三个冗余源。
+ *
+ * 2026-12-13：`www.mdzyapi.com` 已失联（DNS 正常但 TLS 握手即断，快速失败），
+ * 改用同库的百度资源 `api.apibdzy.com`（全站 5 万条，实测可用）。
  */
 object MdSource : CmsSource() {
 
     override val CANDIDATE_DOMAINS: List<String> = listOf(
-        "https://www.mdzyapi.com/",
+        "https://api.apibdzy.com/",
+        // 备用（同库，2026-12-13 实测可用）
+        "https://hhzyapi.com/",
     )
 
     override val modeTag: String = "Md"

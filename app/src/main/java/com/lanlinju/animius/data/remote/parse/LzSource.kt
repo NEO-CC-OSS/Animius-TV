@@ -7,11 +7,16 @@ import com.lanlinju.animius.util.getDefaultDomain
  *
  * 2026-10-22 实测：35 部样本合并命中 24/35、主干名补救 26/35（74%），明文直链 24/24、
  * 平均 344 ms、动漫库存 2061；与暴风/魔都共用同一套上游资源库（量子是超集）。
+ *
+ * 2026-12-13：原 `cj.lziapi.com` 已失联（DNS 解析到 Facebook IP，连接超时），
+ * 改用同库的豪华资源 `hhzyapi.com`（全站 11.9 万条，搜索/详情/明文 m3u8 实测可用）。
  */
 object LzSource : CmsSource() {
 
     override val CANDIDATE_DOMAINS: List<String> = listOf(
-        "https://cj.lziapi.com/",
+        "https://hhzyapi.com/",
+        // 备用（同库，2026-12-13 实测可用）
+        "https://api.guangsuapi.com/",
     )
 
     override val modeTag: String = "Lz"

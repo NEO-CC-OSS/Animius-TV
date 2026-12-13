@@ -8,17 +8,16 @@ import com.lanlinju.animius.util.getDefaultDomain
  * 2026-10-22 实测：35 部样本合并命中 23/35、主干名补救 26/35（74%），明文直链 23/23、
  * 平均 428 ms、动漫库存 5931；与量子/魔都共用同一套上游资源库。
  *
- * 备用域 `app.bfzyapi.com` 实测已死（连接被重置，2026-10-23 直连复测），但**保留在列表末尾**：
- * - 顺延只对「快速失败」生效，它最多消耗一次几百毫秒的重置，代价可控；
- * - 站点换域后老域名偶尔会复活，删掉就再也用不上；
- * - 真死了也无所谓：内置候选全挂后会自动去拉 `sources.json`（任务 C②）拿最新域名。
+ * 2026-12-13：`bfzyapi.com` 与 `app.bfzyapi.com` 均已失联（DNS 被污染到 Facebook IP，
+ * 连接超时），改用同库的光速资源 `api.guangsuapi.com`（全站 11.6 万条，实测可用）。
+ * 旧域名不再保留：超时类失败不会触发顺延，留在候选里只会把一次搜索耗满 10 s 预算。
  */
 object BfSource : CmsSource() {
 
     override val CANDIDATE_DOMAINS: List<String> = listOf(
-        "https://bfzyapi.com/",
-        // 实测已死（连接被重置）：保留在末尾作为「万一复活」的兜底，不要提到前面
-        "https://app.bfzyapi.com/",
+        "https://api.guangsuapi.com/",
+        // 备用（同库，2026-12-13 实测可用）
+        "https://api.apibdzy.com/",
     )
 
     override val modeTag: String = "Bf"
