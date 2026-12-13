@@ -1,7 +1,6 @@
 package com.lanlinju.animius.data.remote.parse
 
 import java.net.URI
-import kotlinx.coroutines.CancellationException
 
 /**
  * 采集源域名策略（纯函数，便于 JVM 单测）。
@@ -10,8 +9,9 @@ import kotlinx.coroutines.CancellationException
  * **远程清单缓存不进首轮**：它只在首轮全挂后的「二次机会」里出现（见 [shouldPullRemote]），
  * 否则缓存域名会吃光首轮预算、内置兜底永远试不到（2026-10-23 独立审查 must-fix）。
  *
- * 顺延只在「快速失败」时发生：连接重置 / DNS 失败 / 非 200 / 非 JSON 挑战页都算；
- * **超时类失败不换域名**——换域名只会把总耗时翻倍，而超时通常意味着整条网络都不通。
+ * 顺延对任何失败都生效：连接超时 / 连接重置 / DNS 失败 / 非 200 / 非 JSON 挑战页 /
+ * 读超时都换下一个候选（2026-12-13 起）。连接阶段超时由 CmsSource 单独收紧到 3 s，
+ * 整段仍受 10 s 预算约束，不会因为挨个试域名把搜索拖长。
  */
 internal object CmsDomainPolicy {
 
@@ -108,31 +108,6 @@ internal object CmsDomainPolicy {
         if (labels.any { it.length > 63 || !LABEL.matches(it) }) return null
         if (!TLD.matches(labels.last())) return null
         return SCHEME + host.lowercase()
-    }
-
-    /**
-     * 超时类失败：换域名没有意义，反而让总耗时翻倍。
-     *
-     * - `InterruptedIOException` 及子类（含 `SocketTimeoutException`、OkHttp 的超时）算超时；
-     * - ktor 的 `ConnectTimeoutException` / `HttpRequestTimeoutException` 算超时；
-     * - **`CancellationException`（含 `TimeoutCancellationException`）不算超时**：那是取消，
-     *   必须原样重抛，不能被当成失败吞掉（协程取消不是网络故障）。
-     */
-    fun isTimeoutFailure(error: Throwable): Boolean {
-        var current: Throwable? = error
-        var guard = 0
-        while (current != null && guard < 8) {
-            if (current is CancellationException) return false
-            if (current is java.io.InterruptedIOException) return true
-            when (current.javaClass.simpleName) {
-                "ConnectTimeoutException",
-                "HttpRequestTimeoutException",
-                -> return true
-            }
-            current = current.cause
-            guard++
-        }
-        return false
     }
 
     /** 苹果CMS 接口的正常响应一定是 JSON 对象；挑战页/404 页面不是（先去掉 BOM） */

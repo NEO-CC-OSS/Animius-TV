@@ -17,6 +17,8 @@ object LzSource : CmsSource() {
         "https://hhzyapi.com/",
         // 备用（同库，2026-12-13 实测可用）
         "https://api.guangsuapi.com/",
+        // 老域名：本机 DNS 污染不可达，但部分网络/设备仍可连通，留作末位兜底
+        "https://cj.lziapi.com/",
     )
 
     override val modeTag: String = "Lz"

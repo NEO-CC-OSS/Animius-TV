@@ -16,8 +16,9 @@ internal class CmsDomainException(
  * 采集源域名顺延（2026-10-23 任务 B）。
  *
  * 规则：
- * - 首个候选必试；之后**只在快速失败时**换下一个，最多 [maxFallbackCandidates] 个；
- * - 超时类失败立刻收工（既不换域名、也不拉清单），避免总耗时翻倍；
+ * - 首个候选必试；之后任何失败（连接超时/DNS/重置/挑战页/读超时）都换下一个，
+ *   最多 [maxFallbackCandidates] 个；总耗时由调用方 10 s 预算封顶；
+ * - 连接阶段超时在 [CmsSource] 侧单独压到 3 s，死域名不会吃满整个预算；
  * - 首批候选全挂后给一次「二次机会」[onExhausted]（用于按需拉远程域名清单），
  *   额外候选同样受 [maxFallbackCandidates] 约束；
  * - 成功即返回，由调用方把 `baseUrl` 换成实际成功的域名（后续详情/取址才会拼新域名）；
@@ -29,7 +30,6 @@ internal class CmsDomainException(
 internal class CmsDomainFailover(
     private val modeTag: String,
     private val maxFallbackCandidates: Int = CmsDomainPolicy.MAX_FALLBACK_CANDIDATES,
-    private val isTimeout: (Throwable) -> Boolean = CmsDomainPolicy::isTimeoutFailure,
     private val log: (String) -> Unit = { it.log("BehaviorTrace") },
 ) {
 
@@ -86,10 +86,6 @@ internal class CmsDomainFailover(
                         "CMS domain fail mode=$modeTag try=${tried.size} domain=$domain ms=$elapsed " +
                             "err=${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)}"
                         ).log("BehaviorTrace")
-                    if (isTimeout(e)) {
-                        // 超时不顺延：换域名只会让总耗时翻倍
-                        throw CmsDomainException(failureMessage(tried, e), e)
-                    }
                 }
             }
             return null

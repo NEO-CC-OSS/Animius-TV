@@ -17,6 +17,8 @@ object MdSource : CmsSource() {
         "https://api.apibdzy.com/",
         // 备用（同库，2026-12-13 实测可用）
         "https://hhzyapi.com/",
+        // 老域名：本机 TLS 握手失败，但部分网络/设备仍可连通，留作末位兜底
+        "https://www.mdzyapi.com/",
     )
 
     override val modeTag: String = "Md"

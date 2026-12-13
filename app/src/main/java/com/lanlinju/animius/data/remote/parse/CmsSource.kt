@@ -165,7 +165,7 @@ abstract class CmsSource : AnimeSource {
         DownloadManager.getHtml(
             url = url,
             headers = mapOf("User-Agent" to SIMPLE_UA),
-            connectTimeoutMs = REQUEST_TIMEOUT_MS,
+            connectTimeoutMs = CONNECT_TIMEOUT_MS,
             requestTimeoutMs = REQUEST_TIMEOUT_MS,
         )
 
@@ -175,6 +175,13 @@ abstract class CmsSource : AnimeSource {
     companion object {
         /** 实测：完整 Chrome UA 更容易触发挑战页，简洁 UA 反而稳定 */
         internal const val SIMPLE_UA = "Mozilla/5.0"
+
+        /**
+         * 连接阶段单独收紧到 3 s：DNS 污染/死域名会卡在 TCP 连接，
+         * 只有把连接超时压短，域名顺延才有预算在 10 s 总预算内试完 3 个候选。
+         * 读超时仍按 [REQUEST_TIMEOUT_MS] 走。
+         */
+        internal const val CONNECT_TIMEOUT_MS = 3_000L
         internal const val REQUEST_TIMEOUT_MS = 10_000L
 
         /**

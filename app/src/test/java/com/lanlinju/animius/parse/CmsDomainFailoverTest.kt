@@ -17,8 +17,8 @@ import org.junit.Test
  * 采集源域名顺延（2026-10-23 任务 B）。
  *
  * 覆盖：
- * - 快速失败（连接重置 / DNS 失败 / 非 JSON 挑战页）才换下一个候选；
- * - 超时类失败**不换**（换域名只会让总耗时翻倍）；
+ * - 任何失败（连接超时 / 连接重置 / DNS 失败 / 非 JSON 挑战页 / 读超时）都换下一个候选；
+ * - 总耗时由上层 10 s 预算封顶，连接阶段超时在 CmsSource 收紧到 3 s；
  * - 最多顺延 2 个候选；
  * - 首批全挂后给一次「二次机会」（远程清单），额外候选仍受限；
  * - 全失败抛 [CmsDomainException]，消息带「已尝试哪些域名」，第一句是用户能看懂的文案。
@@ -73,23 +73,19 @@ class CmsDomainFailoverTest {
     }
 
     @Test
-    fun `timeout does not fall back`() {
+    fun `timeout falls back to next candidate`() = runBlocking {
         val calls = mutableListOf<String>()
-        val error = assertThrows(CmsDomainException::class.java) {
-            runBlocking {
-                failover().fetch(
-                    domains = listOf("https://a.com", "https://b.com"),
-                    fetch = { domain ->
-                        calls += domain
-                        throw SocketTimeoutException("timeout")
-                    },
-                )
-            }
-        }
-        // 超时立刻收工：第二个候选根本没发出去
-        assertEquals(listOf("https://a.com"), calls)
-        assertTrue(error.message!!.contains("播放源域名可能已失效"))
-        assertTrue(error.message!!.contains("a.com"))
+        val outcome = failover().fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                calls += domain
+                if (domain == "https://a.com") throw SocketTimeoutException("connect timed out")
+                okBody
+            },
+        )
+        // 不同设备可连通的域名不同：A 域名超时也必须试 B（2026-12-13 起）
+        assertEquals("https://b.com", outcome.domain)
+        assertEquals(listOf("https://a.com", "https://b.com"), calls)
     }
 
     @Test

@@ -18,6 +18,8 @@ object BfSource : CmsSource() {
         "https://api.guangsuapi.com/",
         // 备用（同库，2026-12-13 实测可用）
         "https://api.apibdzy.com/",
+        // 老域名：本机 DNS 污染不可达，但部分网络/设备仍可连通，留作末位兜底
+        "https://bfzyapi.com/",
     )
 
     override val modeTag: String = "Bf"

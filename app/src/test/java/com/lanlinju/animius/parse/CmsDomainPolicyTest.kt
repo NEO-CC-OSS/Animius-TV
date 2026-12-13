@@ -1,10 +1,7 @@
 package com.lanlinju.animius.parse
 
 import com.lanlinju.animius.data.remote.parse.CmsDomainPolicy
-import java.io.InterruptedIOException
 import java.io.IOException
-import java.net.SocketTimeoutException
-import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,7 +11,7 @@ import org.junit.Test
 /**
  * 采集源域名策略（纯函数，2026-10-23 任务 B / C②）。
  *
- * 覆盖：候选顺序与去重、域名合法性校验、超时判定、JSON 判定、绝对地址 → 请求路径。
+ * 覆盖：候选顺序与去重、域名合法性校验、JSON 判定、绝对地址 → 请求路径。
  */
 class CmsDomainPolicyTest {
 
@@ -114,21 +111,6 @@ class CmsDomainPolicyTest {
         invalid.forEach { raw ->
             assertNull("应当拒绝：$raw", CmsDomainPolicy.normalizeDomain(raw))
         }
-    }
-
-    @Test
-    fun `timeout failures are recognized`() {
-        assertTrue(CmsDomainPolicy.isTimeoutFailure(SocketTimeoutException("read timeout")))
-        assertTrue(CmsDomainPolicy.isTimeoutFailure(InterruptedIOException("timeout")))
-        assertTrue(
-            CmsDomainPolicy.isTimeoutFailure(
-                IOException("wrapped", SocketTimeoutException("timeout")),
-            ),
-        )
-        assertFalse(CmsDomainPolicy.isTimeoutFailure(IOException("Connection reset")))
-        assertFalse(CmsDomainPolicy.isTimeoutFailure(IllegalStateException("非 JSON")))
-        // 取消不是超时：TimeoutCancellationException 也是 CancellationException，必须原样重抛
-        assertFalse(CmsDomainPolicy.isTimeoutFailure(CancellationException("timeout")))
     }
 
     @Test
