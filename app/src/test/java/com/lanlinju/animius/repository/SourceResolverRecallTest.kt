@@ -38,17 +38,15 @@ class SourceResolverRecallTest {
     private val now: Instant = Instant.parse("2026-10-22T00:00:00Z")
     private val deadline: Long = Long.MAX_VALUE
 
-    /** 候选顺序（2026-10-22 tv.9 切片 1）：Lz → Bf → Md → Agedm → Silisili */
+    /** 候选顺序（2026-12-26 起 Agedm 停用）：Lz → Bf → Md → Silisili */
     private val withoutLz = setOf(
         SourceMode.Bf,
         SourceMode.Md,
-        SourceMode.Agedm,
         SourceMode.Silisili,
     )
     private val withoutBf = setOf(
         SourceMode.Lz,
         SourceMode.Md,
-        SourceMode.Agedm,
         SourceMode.Silisili,
     )
 
@@ -71,7 +69,7 @@ class SourceResolverRecallTest {
         assertTrue("只试了 ${queries.size} 个关键词：$queries", queries.size >= 4)
         // 串行按关键词表顺序发：中文标题/中文别名先试，日文原名不会排在前两位
         assertTrue("日文原名不该排在前两位：$queries", queries.take(2).none { "テスト" in it })
-        // 2026-10-22 tv.9 切片 2：日文原名只发给 Agedm，采集源（Lz）不发
+        // 2026-10-22 tv.9 切片 2：日文原名只发给 Agedm，采集源（Lz）不发（Agedm 已于 2026-12-26 停用）
         assertTrue("采集源不该收到日文原名：$queries", queries.none { "テスト" in it })
         // 不再翻页：所有探测都只取第 1 页
         assertEquals(listOf(1), api.searchCalls.map { it.page }.distinct())
@@ -155,7 +153,7 @@ class SourceResolverRecallTest {
 
         assertTrue(result is SourceResolveResult.Failure)
         assertEquals("源内探测必须串行（在飞请求 ≤1）", 1, api.maxInFlight.get())
-        // 5 条中文/拉丁查询（日文原名被过滤，只发 Agedm）
+        // 5 条中文/拉丁查询（日文原名被过滤，不发采集源）
         assertEquals(5, api.searchCalls.size)
     }
 
@@ -174,7 +172,7 @@ class SourceResolverRecallTest {
 
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
         assertTrue("每个源都要有诊断", result.attempts.all { it.diagnostics != null })
 
         val first = result.attempts.first().diagnostics!!
@@ -250,15 +248,15 @@ class SourceResolverRecallTest {
 
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
         // 探测异常照旧整源失败，风控文本没被吞成「搜索无匹配」
         assertTrue(result.attempts.all { SourceRiskSignal.isRiskControl(it.reason) })
         assertEquals(listOf(3, 2), progress.map { it.concurrency }.distinct())
     }
 
-    /** 2026-10-22 tv.9 切片 2：采集站不吃日文原名，含假名的查询只发给 Agedm */
+    /** 2026-12-26 起 Agedm 停用：含假名的查询不再发给任何在用源 */
     @Test
-    fun `japanese original query is only sent to agedm`() = runBlocking {
+    fun `japanese original query is not sent to any selectable source`() = runBlocking {
         val api = FakeAnimeApi(search = { _, _, _ -> emptyList() })
 
         SourceResolver(api, FakeStore()).resolve(
@@ -270,11 +268,7 @@ class SourceResolverRecallTest {
         )
 
         val japaneseCalls = api.searchCalls.filter { "テスト" in it.query }
-        assertTrue("日文原名应该被发出去（Agedm）", japaneseCalls.isNotEmpty())
-        assertTrue(
-            "日文原名只能发给 Agedm：$japaneseCalls",
-            japaneseCalls.all { it.mode == SourceMode.Agedm },
-        )
+        assertTrue("日文原名不该再发给任何在用源：$japaneseCalls", japaneseCalls.isEmpty())
     }
 
     /** 2026-10-22 tv.9 切片 2：解说/预告等杂项候选在详情验证前就被拒绝 */

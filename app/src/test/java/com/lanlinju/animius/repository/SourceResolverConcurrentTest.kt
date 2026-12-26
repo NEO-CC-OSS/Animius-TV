@@ -88,7 +88,7 @@ class SourceResolverConcurrentTest {
 
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
         assertTrue(result.attempts.all { it.reason == "搜索无匹配" })
     }
 
@@ -102,7 +102,7 @@ class SourceResolverConcurrentTest {
         )
         val store = FakeStore().apply {
             map["id:42"] = SourceMatch(
-                mode = SourceMode.Agedm,
+                mode = SourceMode.Silisili,
                 detailUrl = "https://cached/1",
                 siteTitle = "测试番",
                 savedAt = now.minus(Duration.ofHours(2)),
@@ -122,7 +122,7 @@ class SourceResolverConcurrentTest {
         assertTrue(result is SourceResolveResult.Success)
         result as SourceResolveResult.Success
         assertTrue(result.fromCache)
-        assertEquals(SourceMode.Agedm, result.source.mode)
+        assertEquals(SourceMode.Silisili, result.source.mode)
         // 缓存命中不搜索、也不启动并发
         assertTrue(api.searchCalls.isEmpty())
         assertTrue(progress.isEmpty())
@@ -168,7 +168,7 @@ class SourceResolverConcurrentTest {
 
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
         // 3 → 2 → 1（串行）：连续风控后每批都降一档
         assertEquals(listOf(3, 2), progress.map { it.concurrency }.distinct())
     }
@@ -220,7 +220,7 @@ class SourceResolverConcurrentTest {
 
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
         // 第 1 批 2×403 + 1×无匹配 → 降到 2；第 2 批业务性失败不再降
         assertEquals(listOf(3, 2), progress.map { it.concurrency }.distinct())
     }
@@ -251,7 +251,7 @@ class SourceResolverConcurrentTest {
         val elapsed = System.currentTimeMillis() - startedAt
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
         assertTrue("耗时 $elapsed ms 超过预算", elapsed < 3_000)
     }
 
@@ -274,7 +274,7 @@ class SourceResolverConcurrentTest {
         assertNotNull("并发批次挂死（onProgress 抛异常后没有回传结果）", result)
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
     }
 
     private fun detailBean(title: String, vararg episodes: Pair<String, String>) = AnimeDetailBean(

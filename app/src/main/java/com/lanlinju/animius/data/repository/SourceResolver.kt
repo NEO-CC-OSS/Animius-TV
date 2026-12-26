@@ -116,7 +116,7 @@ class SourceResolver @Inject constructor(
         /** 单个源的搜索 + 详情预算 */
         const val PER_SOURCE_TIMEOUT_MS = 12_000L
 
-        /** 一次解析（最多 5 个源：量子/暴风/魔都/Agedm/Silisili）的总预算 */
+        /** 一次解析（最多 4 个源：量子/暴风/魔都/Silisili）的总预算 */
         const val OVERALL_TIMEOUT_MS = 45_000L
 
         /**
@@ -146,7 +146,7 @@ class SourceResolver @Inject constructor(
         /**
          * 并发路径的总预算（卡 §5「最坏 ≤20s」）。
          *
-         * 结构性最坏：5 个候选 / 3 并发 = 2 批 × 每源 [PER_SOURCE_TIMEOUT_MS] 12s = 24s，
+         * 结构性最坏：4 个候选 / 3 并发 = 2 批 × 每源 [PER_SOURCE_TIMEOUT_MS] 12s = 24s，
          * 会超出验收上限。所以并发路径单独收口到 20s：第 1 批最多 12s，第 2 批只剩 8s，
          * 不足即记「总预算耗尽」。串行 [resolve] 仍用 [OVERALL_TIMEOUT_MS]（45s），行为不变。
          */
@@ -156,14 +156,14 @@ class SourceResolver @Inject constructor(
         const val RISK_DEGRADE_STREAK = 2
 
         /**
-         * 固定兜底顺序（2026-10-22 tv.9 切片 1）：采集源在前、Agedm 补长尾、Silisili 最后兜底。
-         * Skr/Girigiri/Gugufan/Jzacg 已失效或库存过小，移出候选（代码保留，域名恢复后可改回）。
+         * 固定兜底顺序（2026-10-22 tv.9 切片 1）：采集源在前、Silisili 最后兜底。
+         * Skr/Girigiri/Gugufan/Jzacg 已失效或库存过小，移出候选（代码保留，域名恢复后可改回）；
+         * Agedm 2026-12-26 起同样移出候选（代码保留）。
          */
         private val FALLBACK_ORDER = listOf(
             SourceMode.Lz,
             SourceMode.Bf,
             SourceMode.Md,
-            SourceMode.Agedm,
             SourceMode.Silisili,
         )
     }
@@ -194,7 +194,10 @@ class SourceResolver @Inject constructor(
     }
 
     fun candidates(currentMode: SourceMode, exclude: Set<SourceMode> = emptySet()): List<SourceMode> {
-        val modes = (listOf(currentMode) + FALLBACK_ORDER).distinct().filterNot { it in exclude }
+        // 非在用源（如已停用的 Agedm，或旧缓存/旧偏好带来的 currentMode）不参与候选
+        val modes = (listOf(currentMode) + FALLBACK_ORDER).distinct()
+            .filter { it.selectable }
+            .filterNot { it in exclude }
         // 风控软跳过（2026-10-23 批次 2）：2 小时内被拦过的源排到最后；用户明确选的当前源不受影响
         val risked = modes.filter { SourceRiskMemory.isRecent(it) }.toSet()
         return SourceRiskMemory.order(modes, risked, current = currentMode)
@@ -246,7 +249,11 @@ class SourceResolver @Inject constructor(
 
         // 1) 先试 7 天内的解析缓存：只跳过搜索，详情仍要重新取（集数会更新）
         val cached = matchStore.get(key, now)
-        if (cached != null && cached.mode !in exclude) {
+        if (cached != null && !cached.mode.selectable) {
+            // 旧版本缓存里可能还有已停用源（如 Agedm），直接丢弃，避免继续命中坏源
+            matchStore.remove(key)
+        }
+        if (cached != null && cached.mode.selectable && cached.mode !in exclude) {
             val fromCache = try {
                 withTimeoutOrNull(PER_SOURCE_TIMEOUT_MS) { loadCached(cached) }
             } catch (e: CancellationException) {
@@ -363,7 +370,11 @@ class SourceResolver @Inject constructor(
 
         // 1) 缓存命中仍走串行快速路径，且必须排在并发之前（只发一次详情请求）
         val cached = matchStore.get(key, now)
-        if (cached != null && cached.mode !in exclude) {
+        if (cached != null && !cached.mode.selectable) {
+            // 旧版本缓存里可能还有已停用源（如 Agedm），直接丢弃，避免继续命中坏源
+            matchStore.remove(key)
+        }
+        if (cached != null && cached.mode.selectable && cached.mode !in exclude) {
             val fromCache = try {
                 withTimeoutOrNull(PER_SOURCE_TIMEOUT_MS) { loadCached(cached) }
             } catch (e: CancellationException) {
@@ -659,10 +670,11 @@ class SourceResolver @Inject constructor(
         expectedEpisodes: Int = 0,
         deadlineAt: Long = System.currentTimeMillis() + PER_SOURCE_TIMEOUT_MS,
     ): ResolvedSource {
-        // 采集源不吃日文原名（实验 0 命中）：只给 Agedm 发，省请求（2026-10-22 tv.9 切片 2）
+        // 采集源不吃日文原名（实验 0 命中）：只给 Agedm 发，省请求（2026-10-22 tv.9 切片 2）。
+        // Agedm 2026-12-26 起 selectable=false：当前在用源都不会发日文原名，分支保留供恢复。
         val effectiveQueries = queriesFor(mode, queries)
         if (effectiveQueries.isEmpty()) {
-            throw NoMatchingSourceException("日文原名仅 Agedm 支持")
+            throw NoMatchingSourceException("日文原名不再发送（Agedm 已停用）")
         }
         val state = SourceProbeState(
             mode = mode,
@@ -821,10 +833,10 @@ class SourceResolver @Inject constructor(
         aliases: List<String>,
         title: String = "",
     ): ResolvedEpisode {
-        // 与 findSource 同一套口径：日文原名只发给 Agedm
+        // 与 findSource 同一套口径：日文原名只发给 Agedm（2026-12-26 起已停用）
         val effectiveQueries = queriesFor(mode, queries)
         if (effectiveQueries.isEmpty()) {
-            throw NoMatchingSourceException("日文原名仅 Agedm 支持")
+            throw NoMatchingSourceException("日文原名不再发送（Agedm 已停用）")
         }
         var lastReason = "没有匹配条目"
         for (query in effectiveQueries) {
@@ -948,6 +960,7 @@ class SourceResolver @Inject constructor(
     /**
      * 按源区分查询词（2026-10-22 tv.9 切片 2）：采集源不吃日文原名（实验 0 命中），
      * 含假名的查询只发给 Agedm；其余源跳过并记日志，省请求。
+     * 2026-12-26 起 Agedm 已 selectable=false：当前在用源都会跳过日文原名，分支保留供恢复。
      */
     private fun queriesFor(mode: SourceMode, queries: List<String>): List<String> {
         if (mode == SourceMode.Agedm) return queries

@@ -97,11 +97,12 @@ object SourceHolder {
 }
 
 /** 源备注依据的体检日期；更新备注时同步修改此值 */
-const val SOURCE_SUMMARY_UPDATED = "2026-10-22"
+const val SOURCE_SUMMARY_UPDATED = "2026-12-26"
 
 /**
  * @param selectable 是否出现在源切换列表里。false = 代码保留、不再参与选源（2026-10-22 tv.9 切片 1：
- *   Skr/Girigiri/Gugufan/Jzacg 已失效或库存过小，移出候选；Silisili 保留兜底）。
+ *   Skr/Girigiri/Gugufan/Jzacg 已失效或库存过小，移出候选；2026-12-26 起 Agedm 也移出候选；
+ *   Silisili 保留兜底）。
  */
 enum class SourceMode(val summary: String, val selectable: Boolean = true) {
     // 2026-10-22 采集源接入：量子/暴风/魔都共用同一上游库，量子是超集，设为默认源
@@ -109,7 +110,8 @@ enum class SourceMode(val summary: String, val selectable: Boolean = true) {
     Bf("资源多，与量子同库，备用"),
     Md("资源多，与量子同库，备用"),
     Silisili("资源多，弹幕偶尔偏少（兜底）"),
-    Agedm("稳定，资源较全（日文原名可用）"),
+    // 2026-12-26 用户拍板：连续多轮无明文直链，移出选源（代码保留，待站点恢复/新路径再评估）
+    Agedm("已失效，暂停使用", selectable = false),
     // 以下四个 2026-10-22 起不再参与选源：代码保留，等待域名恢复
     Skr("已失效，暂停使用", selectable = false),
     Girigiri("已失效，暂停使用", selectable = false),

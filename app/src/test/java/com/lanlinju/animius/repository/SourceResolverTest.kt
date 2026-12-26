@@ -95,7 +95,7 @@ class SourceResolverTest {
 
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
-        assertEquals(5, result.attempts.size)
+        assertEquals(4, result.attempts.size)
         assertTrue(result.attempts.all { it.reason == "搜索无匹配" })
     }
 
@@ -125,7 +125,7 @@ class SourceResolverTest {
         )
         val store = FakeStore().apply {
             map["id:42"] = SourceMatch(
-                mode = SourceMode.Agedm,
+                mode = SourceMode.Silisili,
                 detailUrl = "https://cached/1",
                 siteTitle = "测试番",
                 savedAt = now.minus(Duration.ofHours(2)),
@@ -143,9 +143,43 @@ class SourceResolverTest {
         assertTrue(result is SourceResolveResult.Success)
         result as SourceResolveResult.Success
         assertTrue(result.fromCache)
-        assertEquals(SourceMode.Agedm, result.source.mode)
+        assertEquals(SourceMode.Silisili, result.source.mode)
         assertEquals(1, result.source.episodes.size)
         assertTrue(api.searchCalls.isEmpty())
+    }
+
+    @Test
+    fun `cached match for a non-selectable source is discarded`() = runBlocking {
+        val api = FakeAnimeApi(
+            search = { _, _ -> listOf(AnimeBean("测试番", "", "https://fresh/1")) },
+            detail = { _, url ->
+                if (url == "https://fresh/1") detailBean("测试番", "第01集" to "ep1")
+                else throw IllegalStateException("unexpected url $url")
+            },
+        )
+        val store = FakeStore().apply {
+            map["id:42"] = SourceMatch(
+                mode = SourceMode.Agedm,
+                detailUrl = "https://agedm/1",
+                siteTitle = "测试番",
+                savedAt = now.minus(Duration.ofHours(2)),
+            )
+        }
+
+        val result = SourceResolver(api, store).resolve(
+            title = "测试番",
+            metadataId = 42,
+            currentMode = SourceMode.Lz,
+            now = now,
+            deadlineMillis = deadline,
+        )
+
+        assertTrue(result is SourceResolveResult.Success)
+        result as SourceResolveResult.Success
+        assertFalse(result.fromCache)
+        assertEquals(SourceMode.Lz, result.source.mode)
+        assertTrue(api.searchCalls.isNotEmpty())
+        assertEquals(SourceMode.Lz, store.get("id:42", now)?.mode)
     }
 
     @Test
@@ -156,7 +190,7 @@ class SourceResolverTest {
         )
         val store = FakeStore().apply {
             map["id:42"] = SourceMatch(
-                mode = SourceMode.Agedm,
+                mode = SourceMode.Silisili,
                 detailUrl = "https://stale/1",
                 siteTitle = "测试番",
                 savedAt = now.minus(Duration.ofDays(8)),
@@ -253,8 +287,8 @@ class SourceResolverTest {
     fun `excluded sources are skipped`() = runBlocking {
         val api = FakeAnimeApi(
             search = { mode, _ ->
-                if (mode == SourceMode.Agedm) {
-                    listOf(AnimeBean("测试番", "", "https://agedm/1"))
+                if (mode == SourceMode.Silisili) {
+                    listOf(AnimeBean("测试番", "", "https://silisili/1"))
                 } else {
                     emptyList()
                 }
@@ -272,7 +306,7 @@ class SourceResolverTest {
 
         assertTrue(result is SourceResolveResult.Success)
         result as SourceResolveResult.Success
-        assertEquals(SourceMode.Agedm, result.source.mode)
+        assertEquals(SourceMode.Silisili, result.source.mode)
         assertTrue(api.searchCalls.none { it.first == SourceMode.Lz || it.first == SourceMode.Bf })
     }
 
