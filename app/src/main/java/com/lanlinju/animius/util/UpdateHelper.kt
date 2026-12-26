@@ -104,17 +104,24 @@ private fun githubUrlCandidates(url: String): List<String> = buildList {
 }
 
 /**
- * 直连 GitHub 的等待上限：国内网络下直连经常空等到全局 30 秒才失败，
- * 这里 6 秒连不上、10 秒收不到数据就切镜像；镜像通道仍用全局默认超时。
+ * 各更新通道的连接等待上限：
+ * - 直连 GitHub 6 秒连不上、10 秒收不到数据就切镜像（国内直连经常空等全局 30 秒）；
+ * - 镜像通道连接阶段最多 10 秒（2026-12-26：首选镜像不通时不再空等全局 30 秒），
+ *   但读超时保留全局 30s/300s，避免慢镜像首包/下载被误杀。
  */
-private const val DIRECT_CONNECT_TIMEOUT_MS = 6_000L
-private const val DIRECT_SOCKET_TIMEOUT_MS = 10_000L
+internal const val UPDATE_DIRECT_CONNECT_TIMEOUT_MS = 6_000L
+internal const val UPDATE_DIRECT_SOCKET_TIMEOUT_MS = 10_000L
+internal const val UPDATE_MIRROR_CONNECT_TIMEOUT_MS = 10_000L
 
-private fun HttpRequestBuilder.applyDirectTimeout(isDirect: Boolean) {
-    if (isDirect) {
-        timeout {
-            connectTimeoutMillis = DIRECT_CONNECT_TIMEOUT_MS
-            socketTimeoutMillis = DIRECT_SOCKET_TIMEOUT_MS
+/** 第 [candidateIndex] 个更新通道（0=直连，其余=镜像）的连接超时，毫秒 */
+internal fun updateConnectTimeoutMs(candidateIndex: Int): Long =
+    if (candidateIndex == 0) UPDATE_DIRECT_CONNECT_TIMEOUT_MS else UPDATE_MIRROR_CONNECT_TIMEOUT_MS
+
+private fun HttpRequestBuilder.applyChannelTimeout(candidateIndex: Int) {
+    timeout {
+        connectTimeoutMillis = updateConnectTimeoutMs(candidateIndex)
+        if (candidateIndex == 0) {
+            socketTimeoutMillis = UPDATE_DIRECT_SOCKET_TIMEOUT_MS
         }
     }
 }
@@ -127,7 +134,7 @@ suspend fun fetchLatestRelease(client: HttpClient): GitHubRelease? {
     for ((index, candidate) in githubUrlCandidates(CHECK_UPDATE_ADDRESS).withIndex()) {
         try {
             val text = client.get(candidate) {
-                applyDirectTimeout(index == 0)
+                applyChannelTimeout(index)
             }.bodyAsText()
             return updateJson.decodeFromString<GitHubRelease>(text)
         } catch (e: Exception) {
@@ -159,7 +166,7 @@ suspend fun downloadUpdateApk(
             // 换通道重试：进度归零重新上报
             onProgress?.invoke(0L, expectedSize)
             val response = client.get(candidate) {
-                applyDirectTimeout(index == 0)
+                applyChannelTimeout(index)
             }
             if (!response.status.isSuccess()) {
                 "HTTP ${response.status.value}（通道 ${candidate.take(40)}）".log(TAG)
@@ -284,4 +291,3 @@ fun Context.installApkSafely(file: File): Boolean = try {
     e.message?.log("installApk: ")
     false
 }
-
