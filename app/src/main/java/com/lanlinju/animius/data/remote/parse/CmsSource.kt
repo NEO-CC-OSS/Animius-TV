@@ -161,13 +161,22 @@ abstract class CmsSource : AnimeSource {
         null
     }
 
-    private suspend fun fetchText(url: String): String =
-        DownloadManager.getHtml(
+    private suspend fun fetchText(url: String): String {
+        val result = DownloadManager.getHtmlWithStatus(
             url = url,
             headers = mapOf("User-Agent" to SIMPLE_UA),
             connectTimeoutMs = CONNECT_TIMEOUT_MS,
             requestTimeoutMs = REQUEST_TIMEOUT_MS,
         )
+        // 源侧错误分类（S-3）：403/429 是站点主动拒绝，带状态码抛出，别让上层误判成「搜索无匹配」
+        if (result.status == 403 || result.status == 429) {
+            throw IllegalStateException("$modeTag：HTTP ${result.status}（疑似人机验证/限流）")
+        }
+        if (result.status !in 200..299) {
+            throw IllegalStateException("$modeTag：HTTP ${result.status}")
+        }
+        return result.body
+    }
 
     private fun encode(value: String): String =
         URLEncoder.encode(value, "UTF-8")

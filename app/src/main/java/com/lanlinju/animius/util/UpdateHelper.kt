@@ -17,6 +17,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /**
  * 应用内更新：检查 + 下载。
@@ -72,6 +73,16 @@ fun isNewerTvVersion(remoteTag: String, localVersionName: String): Boolean {
     val local = parseTvVersion(localVersionName) ?: return false
     return compareTvVersion(remote, local) > 0
 }
+
+/** 自动检查更新的最小间隔：3 天（纯函数，便于单测） */
+const val UPDATE_CHECK_INTERVAL_DAYS = 3L
+
+/**
+ * 距上次检查是否已满 [UPDATE_CHECK_INTERVAL_DAYS] 天。
+ * 上次检查时间只在「真正拿到线上 release」之后才写（失败不写）→ 网络差的设备下次还会再试。
+ */
+fun shouldAutoCheckUpdate(nowMs: Long, lastCheckMs: Long): Boolean =
+    TimeUnit.MILLISECONDS.toDays(nowMs - lastCheckMs) >= UPDATE_CHECK_INTERVAL_DAYS
 
 private data class TvVersion(val base: List<Int>, val tv: Int)
 

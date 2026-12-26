@@ -10,10 +10,14 @@ package com.lanlinju.animius.util
  */
 object SourceRiskSignal {
 
+    /** 风控类失败的状态码：数字两侧不能是别的数字（避免 URL 里的 `20240312` 被误判成 403） */
+    private val NUMBER_PATTERNS = listOf(
+        Regex("""(?<!\d)403(?!\d)"""),
+        Regex("""(?<!\d)429(?!\d)"""),
+    )
+
     /** 风控类失败的关键字（小写比较）；命中任一即视为风控 */
-    private val PATTERNS = listOf(
-        "403",
-        "429",
+    private val KEYWORDS = listOf(
         "forbidden",
         "too many requests",
         "验证码",
@@ -36,6 +40,6 @@ object SourceRiskSignal {
         val text = reason?.trim()?.lowercase().orEmpty()
         if (text.isEmpty()) return false
         if (BUSINESS_REASONS.any { it in text }) return false
-        return PATTERNS.any { it in text }
+        return NUMBER_PATTERNS.any { it.containsMatchIn(text) } || KEYWORDS.any { it in text }
     }
 }

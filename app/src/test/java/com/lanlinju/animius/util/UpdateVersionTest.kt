@@ -39,4 +39,13 @@ class UpdateVersionTest {
         assertFalse(isNewerTvVersion("v1.3.5-tv.x", "1.3.5-tv.4"))
         assertFalse(isNewerTvVersion("v1.3.5-tv.5", ""))
     }
+
+    @Test
+    fun autoCheckIntervalIsThreeDays() {
+        val now = 10L * 24 * 3600 * 1000
+        assertTrue(shouldAutoCheckUpdate(now, 0L))
+        assertTrue(shouldAutoCheckUpdate(now, now - 3L * 24 * 3600 * 1000))
+        assertFalse(shouldAutoCheckUpdate(now, now - 2L * 24 * 3600 * 1000))
+        assertFalse(shouldAutoCheckUpdate(now, now))
+    }
 }

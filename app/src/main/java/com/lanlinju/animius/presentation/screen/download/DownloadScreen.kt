@@ -17,7 +17,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,11 +66,10 @@ fun DownloadScreen(
                 LazyColumn(modifier = Modifier.padding(paddingValues)) {
                     items(downloads, key = { item -> item.detailUrl }) { download ->
 
-                        SideEffect {
+                        // 副作用放到 LaunchedEffect（原 SideEffect 会在每次重组时重复触发删除）
+                        LaunchedEffect(download.detailUrl) {
                             if (download.downloadDetails.isEmpty()) {
-                                viewModel.deleteDownload(
-                                    download.detailUrl, download.title, context
-                                )
+                                viewModel.deleteDownload(download, context)
                             }
                         }
 

@@ -140,19 +140,23 @@ class SourceResolver @Inject constructor(
         /** 第 2 次详情验证前要求的最少剩余预算；不足就放弃，不硬撑 */
         private const val MIN_VERIFY_BUDGET_MS = 4_000L
 
-        /** 并发选源默认上限：当前源 + 2 个兜底同时试（用户 2026-10-21 拍板） */
-        const val DEFAULT_CONCURRENCY = 3
+        /**
+         * 并发选源默认上限 = 在用源数 4（2026-12-26 用户拍板，推翻 2026-10-21「并发 3」）：
+         * Agedm 停用后候选只剩 4 个（当前源 + 3 兜底）。3 并发时第 1 批 3 个各 12 s 超时后
+         * 只剩 8 s，第 4 个源基本没机会；4 并发一轮试完，最坏 12 s。
+         */
+        const val DEFAULT_CONCURRENCY = 4
 
         /**
          * 并发路径的总预算（卡 §5「最坏 ≤20s」）。
          *
-         * 结构性最坏：4 个候选 / 3 并发 = 2 批 × 每源 [PER_SOURCE_TIMEOUT_MS] 12s = 24s，
-         * 会超出验收上限。所以并发路径单独收口到 20s：第 1 批最多 12s，第 2 批只剩 8s，
-         * 不足即记「总预算耗尽」。串行 [resolve] 仍用 [OVERALL_TIMEOUT_MS]（45s），行为不变。
+         * 结构性最坏：4 个候选 / 4 并发 = 1 批 × 每源 [PER_SOURCE_TIMEOUT_MS] 12s = 12s；
+         * 若调用方把并发压到 3，则第 1 批最多 12s、第 2 批只剩 8s，不足即记「总预算耗尽」。
+         * 并发路径仍收口到 20s 兜底。串行 [resolve] 仍用 [OVERALL_TIMEOUT_MS]（45s），行为不变。
          */
         const val CONCURRENT_OVERALL_TIMEOUT_MS = 20_000L
 
-        /** 连续风控（403/验证码）达到这个数就降一档并发：3 → 2 → 串行 */
+        /** 连续风控（403/验证码）达到这个数就降一档并发：4 → 3 → 2 → 串行 */
         const val RISK_DEGRADE_STREAK = 2
 
         /**
@@ -335,7 +339,7 @@ class SourceResolver @Inject constructor(
      * 并发失败（全部源都不可用）时 attempts 与串行一致，完整列出每个源的原因。
      *
      * 风控降级：一批源**全部失败**且其中风控类（403/验证码）失败达到 [RISK_DEGRADE_STREAK] 个时，
-     * 累计连续风控数，达到阈值就把并发上限降一档（3 → 2 → 1 串行）；`NoMatchingSource`
+     * 累计连续风控数，达到阈值就把并发上限降一档（4 → 3 → 2 → 1 串行）；`NoMatchingSource`
      * （搜索无匹配/详情无剧集）不算风控，冷门番不会因为找不到而变慢。
      * 只要求「批内风控失败 ≥2」而不是「整批全是风控」——否则 2 个 403 混 1 个超时就会被清零，
      * 与卡里「连续出现 403/验证码」的口径不符。

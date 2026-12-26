@@ -6,6 +6,7 @@ import com.lanlinju.animius.data.remote.dto.EpisodeBean
 import com.lanlinju.animius.data.remote.dto.HomeBean
 import com.lanlinju.animius.data.remote.dto.VideoBean
 import com.lanlinju.animius.util.DownloadManager
+import com.lanlinju.animius.util.TlsChainFix
 import com.lanlinju.animius.util.decryptData
 import com.lanlinju.animius.util.getDefaultDomain
 import com.lanlinju.animius.util.log
@@ -16,6 +17,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 
 /**
@@ -37,6 +39,22 @@ object SilisiliSource : AnimeSource {
 
     override val DEFAULT_DOMAIN: String = "https://www.silisili.link"
     override var baseUrl = getDefaultDomain()
+
+    /**
+     * 取址 POST（`postRequest`）专用的共享 OkHttpClient：
+     * - 复用连接池（原实现每集 `OkHttpClient.Builder().build()` 新建一套连接池/线程池）；
+     * - 显式超时（连接 10 s / 读 15 s / 写 10 s），不再靠默认值；
+     * - 接 `TlsChainFix`（与源/弹幕/封面共用同一套严格证书补链，Android 7.0 不会因缺链握手失败）。
+     */
+    private val httpClient: OkHttpClient by lazy {
+        val (socketFactory, trustManager) = TlsChainFix.socketFactoryWithTrustManager()
+        OkHttpClient.Builder()
+            .sslSocketFactory(socketFactory, trustManager)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
 
     override suspend fun getHomeData(): List<HomeBean> {
         val headers = mapOf(
@@ -257,19 +275,34 @@ object SilisiliSource : AnimeSource {
 
     private suspend fun getHtml(url: String): String {
         val headerMap = mapOf(Pair("Cookie", "silisili=on;path=/;max-age=86400"))
-        return DownloadManager.getHtml(url, headerMap)
+        val result = DownloadManager.getHtmlWithStatus(url, headerMap)
+        if (result.status == 403 || result.status == 429) {
+            // 源侧错误分类（S-3）：403/429 是站点主动拒绝（人机验证/限流），不能让上层误判成「搜索无匹配」
+            throw IllegalStateException("$LOG_TAG：HTTP ${result.status}（疑似人机验证/限流）")
+        }
+        if (result.status !in 200..299) {
+            throw IllegalStateException("$LOG_TAG：HTTP ${result.status}")
+        }
+        return result.body
     }
 
     private fun postRequest(url: String): String {
-        val client = OkHttpClient.Builder().build()
         val body = FormBody.Builder().add("player", "sili").build()
         val request = Request.Builder()
             .url(url)
             .addHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
             .post(body)
             .build()
-        val response = client.newCall(request).execute()
-        return response.body!!.charStream().readText()
+        httpClient.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (response.code == 403 || response.code == 429) {
+                throw IllegalStateException("$LOG_TAG：HTTP ${response.code}（疑似人机验证/限流）")
+            }
+            if (!response.isSuccessful) {
+                throw IllegalStateException("$LOG_TAG：HTTP ${response.code}")
+            }
+            return text
+        }
     }
 
     /**

@@ -12,7 +12,12 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 
 /**
  * 轻包元数据客户端：读 metadata 分支的 `index.json`（schema 2，文字 + LQIP + 封面地址）。
@@ -62,6 +67,17 @@ class MetadataIndexClient @Inject constructor(
 
     /** 共享 in-flight：并发调用者 await 同一份结果（含失败），不会各跑一轮 */
     private val indexLoader = SingleFlight<CalendarLoadResult>(loadScope)
+
+    /**
+     * STALE 首屏后的后台刷新结果（stale-while-revalidate）。
+     * 只有网络刷新成功（非缓存兜底）才广播，ViewModel 收集后原地替换最新数据。
+     */
+    private val _refreshEvents = MutableSharedFlow<CalendarLoadResult>(extraBufferCapacity = 1)
+    val refreshEvents: SharedFlow<CalendarLoadResult> = _refreshEvents.asSharedFlow()
+
+    /** 后台刷新是否已在进行（首页/周表同时打开时不要各起一轮） */
+    @Volatile
+    private var refreshJob: Job? = null
 
     /** 进程内已加载过就直接取；没加载过返回 null（调用方可用 [loadItem]） */
     fun findItem(id: Long): MetadataItem? = lastIndex?.items?.get(id)
@@ -180,6 +196,23 @@ class MetadataIndexClient @Inject constructor(
             )
         }
 
+        // 超过 24h 但未过期（STALE）：先立刻上屏缓存，再在后台刷新最新数据（stale-while-revalidate）。
+        // 网络慢/无网时用户不再对着 Loading 等满 20s 预算；刷新成功会通过 refreshEvents 通知。
+        if (MetadataFallbackPolicy.shouldServeStale(cached, forceRefresh)) {
+            val stale = cached!!
+            lastIndex = stale.calendar
+            (
+                "META index ok origin=cache freshness=STALE items=${stale.calendar.itemCount} " +
+                    "updated_at=${stale.calendar.updatedAt} refresh=background"
+            ).log("BehaviorTrace")
+            refreshInBackground(now)
+            return CalendarLoadResult.Success(
+                calendar = stale.calendar,
+                fromCache = true,
+                freshness = stale.freshness,
+            )
+        }
+
         return when (val network = fetcher.fetch(now)) {
             is MetadataIndexFetcher.Result.Ok -> {
                 val outcome = network.outcome
@@ -197,6 +230,26 @@ class MetadataIndexClient @Inject constructor(
             }
 
             is MetadataIndexFetcher.Result.Err -> fallbackToLocal(network.reason, cached, now)
+        }
+    }
+
+    /**
+     * 后台刷新（STALE 先上屏之后）：走同一个单飞加载器取网络最新数据，
+     * 成功且不是缓存兜底才广播 [refreshEvents]；失败只记日志，页面继续用旧数据。
+     */
+    private fun refreshInBackground(now: Instant) {
+        if (refreshJob?.isActive == true) return
+        refreshJob = loadScope.launch {
+            try {
+                val result = indexLoader.load { runLoad(forceRefresh = true, now = now) }
+                if (result is CalendarLoadResult.Success && !result.fromCache) {
+                    _refreshEvents.tryEmit(result)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "META index background refresh failed: ${e.message}".log(TAG)
+            }
         }
     }
 

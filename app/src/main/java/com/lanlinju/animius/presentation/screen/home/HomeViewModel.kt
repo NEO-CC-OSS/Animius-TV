@@ -45,6 +45,19 @@ class HomeViewModel @Inject constructor(
 
     init {
         loadMetadata()
+        observeBackgroundRefresh()
+    }
+
+    /**
+     * STALE 首屏（stale-while-revalidate）：[MetadataIndexClient.load] 已先用旧缓存上屏，
+     * 后台刷新成功后这里原地替换为新数据（不闪 Loading）。
+     */
+    private fun observeBackgroundRefresh() {
+        viewModelScope.launch {
+            metadataIndexClient.refreshEvents.collect { result ->
+                if (result is CalendarLoadResult.Success) applyResult(result)
+            }
+        }
     }
 
     /**
@@ -56,36 +69,40 @@ class HomeViewModel @Inject constructor(
         metadataJob?.cancel()
         metadataJob = viewModelScope.launch {
             _metadataState.value = Resource.Loading
-            when (val result = metadataIndexClient.load(forceRefresh)) {
-                is CalendarLoadResult.Success -> {
-                    // 旧产物没有 home_rows 标记：不显示半套元数据行，直接给错误态
-                    if (!result.calendar.supportsHomeRows) {
-                        "HOME meta rows skipped reason=no_home_rows".log("BehaviorTrace")
-                        _metadataState.value =
-                            Resource.Error(IllegalStateException("metadata has no home rows"))
-                        return@launch
-                    }
-                    val rows = MetadataHomeRows.build(
-                        calendar = result.calendar,
-                        todayWeekday = LocalDate.now().dayOfWeek.value,
-                    )
-                    if (rows.isEmpty()) {
-                        "HOME meta empty items=${result.calendar.itemCount}".log("BehaviorTrace")
-                        _metadataState.value =
-                            Resource.Error(IllegalStateException("metadata empty"))
-                        return@launch
-                    }
-                    _metadataState.value = Resource.Success(rows)
-                    (
-                        "HOME rows=${rows.joinToString { "${it.title}:${it.animeList.size}" }} " +
-                            "origin=${if (result.fromCache) "cache" else "network"}"
-                    ).log("BehaviorTrace")
-                }
+            applyResult(metadataIndexClient.load(forceRefresh))
+        }
+    }
 
-                is CalendarLoadResult.Unavailable -> {
-                    "HOME meta unavailable reason=${result.reason}".log("BehaviorTrace")
-                    _metadataState.value = Resource.Error(IllegalStateException(result.reason))
+    private fun applyResult(result: CalendarLoadResult) {
+        when (result) {
+            is CalendarLoadResult.Success -> {
+                // 旧产物没有 home_rows 标记：不显示半套元数据行，直接给错误态
+                if (!result.calendar.supportsHomeRows) {
+                    "HOME meta rows skipped reason=no_home_rows".log("BehaviorTrace")
+                    _metadataState.value =
+                        Resource.Error(IllegalStateException("metadata has no home rows"))
+                    return
                 }
+                val rows = MetadataHomeRows.build(
+                    calendar = result.calendar,
+                    todayWeekday = LocalDate.now().dayOfWeek.value,
+                )
+                if (rows.isEmpty()) {
+                    "HOME meta empty items=${result.calendar.itemCount}".log("BehaviorTrace")
+                    _metadataState.value =
+                        Resource.Error(IllegalStateException("metadata empty"))
+                    return
+                }
+                _metadataState.value = Resource.Success(rows)
+                (
+                    "HOME rows=${rows.joinToString { "${it.title}:${it.animeList.size}" }} " +
+                        "origin=${if (result.fromCache) "cache" else "network"}"
+                ).log("BehaviorTrace")
+            }
+
+            is CalendarLoadResult.Unavailable -> {
+                "HOME meta unavailable reason=${result.reason}".log("BehaviorTrace")
+                _metadataState.value = Resource.Error(IllegalStateException(result.reason))
             }
         }
     }

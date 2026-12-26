@@ -89,6 +89,19 @@ class WeekViewModel @Inject constructor(
 
     init {
         loadWeekData(forceRefresh = false)
+        observeBackgroundRefresh()
+    }
+
+    /**
+     * STALE 首屏（stale-while-revalidate）：[MetadataIndexClient.load] 已先用旧缓存上屏，
+     * 后台刷新成功后这里原地替换为新数据（不闪 Loading）。
+     */
+    private fun observeBackgroundRefresh() {
+        viewModelScope.launch {
+            metadataIndexClient.refreshEvents.collect { result ->
+                if (result is CalendarLoadResult.Success) applyMetadataWeek(result)
+            }
+        }
     }
 
     private fun loadWeekData(forceRefresh: Boolean) {
@@ -101,7 +114,11 @@ class WeekViewModel @Inject constructor(
     /** TV 路径：轻包 index.json */
     private suspend fun loadMetadataWeek(forceRefresh: Boolean) {
         _metadataInfo.value = WeekMetadataInfo(origin = WeekDataOrigin.Loading)
-        when (val result = metadataIndexClient.load(forceRefresh)) {
+        applyMetadataWeek(metadataIndexClient.load(forceRefresh))
+    }
+
+    private fun applyMetadataWeek(result: CalendarLoadResult) {
+        when (result) {
             is CalendarLoadResult.Success -> {
                 val calendar = result.calendar
                 if (calendar.itemCount == 0) {

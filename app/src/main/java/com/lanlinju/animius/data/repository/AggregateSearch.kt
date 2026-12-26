@@ -30,7 +30,7 @@ data class AggregateGroup(
  * 约束（用户 2026-10-22 拍板）：
  * - 只显示源站结果，不再叠一层元数据搜索结果；
  * - 按源分组；先到先显示（[onGroup] 每完成一个源就回调一次）；
- * - 并发 3、单源 5 s、整轮 12 s；不做分页（每源第 1 页）。
+ * - 并发 4（= 在用源数，2026-12-26 起）、单源 5 s、整轮 12 s；不做分页（每源第 1 页）。
  *
  * 失败源不阻塞其他源：某个源超时/403 只影响它自己那一组。
  */
@@ -46,8 +46,8 @@ class AggregateSearch @Inject constructor(
         /** 整轮预算：到点还没回来的源直接记超时 */
         const val OVERALL_TIMEOUT_MS = 12_000L
 
-        /** 并发上限：与选源一致（3），避免同时打太多源触发风控 */
-        const val CONCURRENCY = 3
+        /** 并发上限：与选源一致（4 = 在用源数），一轮并发全部源；风控降级仍由选源侧负责 */
+        const val CONCURRENCY = 4
     }
 
     suspend fun search(

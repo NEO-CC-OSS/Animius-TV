@@ -17,6 +17,7 @@ import com.lanlinju.animius.util.log
 import com.lanlinju.animius.util.preferenceForBoolean
 import com.lanlinju.animius.util.preferenceForLong
 import com.lanlinju.animius.util.preferences
+import com.lanlinju.animius.util.shouldAutoCheckUpdate
 import com.lanlinju.animius.work.cancelUpdateWork
 import com.lanlinju.animius.work.enqueueUpdateWork
 import com.lanlinju.animius.work.observeUpdateWork
@@ -28,7 +29,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.lang.System.currentTimeMillis
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltViewModel
@@ -61,8 +61,6 @@ class MainViewModel @Inject constructor(
             val isAutoCheckUpdate =
                 preferenceForBoolean(KEY_IS_AUTO_CHECK_UPDATE, true) // 是否启用自动检查更新
             if (isAutoCheckUpdate && shouldCheckForUpdates()) {
-                // 更新上次检查时间为当前时间
-                updateLastCheckTime()
                 // 开始检查更新
                 checkForUpdates()
             }
@@ -76,10 +74,7 @@ class MainViewModel @Inject constructor(
     private fun shouldCheckForUpdates(): Boolean {
         val currentTime = currentTimeMillis()
         val lastCheckTime = preferenceForLong(KEY_LAST_CHECK_UPDATE_TIME, 0) // 上次检查更新的时间（时间戳）
-        val diffInMillis = currentTime - lastCheckTime
-        // 将毫秒差转换为天数
-        val diffInDays = TimeUnit.MILLISECONDS.toDays(diffInMillis)
-        return diffInDays >= 3
+        return shouldAutoCheckUpdate(currentTime, lastCheckTime)
     }
 
     /**
@@ -89,6 +84,8 @@ class MainViewModel @Inject constructor(
         try {
             // 从 GitHub 获取更新信息（多通道）
             val release = fetchLatestRelease(httpClient) ?: return
+            // 只有真的拿到线上 release 才记「上次检查时间」；失败不写 → 下次启动还会重试（不被锁 3 天）
+            updateLastCheckTime()
 
             // 保存更新信息
             gitHubRelease = release

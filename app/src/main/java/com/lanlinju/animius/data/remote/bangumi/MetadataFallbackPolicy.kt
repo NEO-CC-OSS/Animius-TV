@@ -21,4 +21,14 @@ internal object MetadataFallbackPolicy {
     } else {
         CalendarLoadResult.Unavailable(reason)
     }
+
+    /**
+     * STALE 首屏（stale-while-revalidate）的触发条件：
+     * 非强制刷新 + 有本地缓存且新鲜度为 STALE（超过 24h、未到 7 天）→ 先返回缓存，后台刷新。
+     * FRESH 走内存/缓存快路径；EXPIRED 已被 [MetadataIndexCache.read] 过滤为 null。
+     */
+    fun shouldServeStale(
+        cached: MetadataIndexCache.Entry?,
+        forceRefresh: Boolean,
+    ): Boolean = !forceRefresh && cached != null && cached.freshness == CalendarFreshness.STALE
 }

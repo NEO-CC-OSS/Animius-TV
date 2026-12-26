@@ -7,6 +7,7 @@ import com.lanlinju.animius.data.remote.bangumi.CalendarLoadResult
 import com.lanlinju.animius.data.remote.bangumi.MetadataIndexCache
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,5 +40,21 @@ class MetadataFallbackPolicyTest {
 
         assertTrue(result is CalendarLoadResult.Unavailable)
         assertEquals("all channels failed", (result as CalendarLoadResult.Unavailable).reason)
+    }
+
+    @Test
+    fun `stale cache is served immediately only when not forced`() {
+        val entry = MetadataIndexCache.Entry(calendar, CalendarFreshness.STALE)
+
+        assertTrue(MetadataFallbackPolicy.shouldServeStale(entry, forceRefresh = false))
+        assertFalse(MetadataFallbackPolicy.shouldServeStale(entry, forceRefresh = true))
+    }
+
+    @Test
+    fun `fresh or missing cache does not trigger stale-first`() {
+        val fresh = MetadataIndexCache.Entry(calendar, CalendarFreshness.FRESH)
+
+        assertFalse(MetadataFallbackPolicy.shouldServeStale(fresh, forceRefresh = false))
+        assertFalse(MetadataFallbackPolicy.shouldServeStale(null, forceRefresh = false))
     }
 }

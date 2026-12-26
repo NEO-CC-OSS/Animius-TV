@@ -5,6 +5,7 @@ import com.lanlinju.animius.data.remote.dto.AnimeBean
 import com.lanlinju.animius.data.remote.dto.AnimeDetailBean
 import com.lanlinju.animius.data.remote.dto.EpisodeBean
 import com.lanlinju.animius.data.remote.dto.VideoBean
+import com.lanlinju.animius.data.repository.AggregateSearch
 import com.lanlinju.animius.data.repository.ResolveProgress
 import com.lanlinju.animius.data.repository.SourceMatch
 import com.lanlinju.animius.data.repository.SourceMatchStore
@@ -232,6 +233,15 @@ class SourceResolverConcurrentTest {
         assertTrue(SourceResolver.CONCURRENT_OVERALL_TIMEOUT_MS >= SourceResolver.PER_SOURCE_TIMEOUT_MS)
         // 串行路径的行为不变
         assertEquals(45_000L, SourceResolver.OVERALL_TIMEOUT_MS)
+    }
+
+    /** 2026-12-26 用户拍板：并发度 = 在用源数（Agedm 停用后 4 个），一轮并发全部候选 */
+    @Test
+    fun `default concurrency covers all selectable sources`() {
+        val selectable = SourceMode.entries.count { it.selectable }
+        assertEquals(4, selectable)
+        assertEquals(selectable, SourceResolver.DEFAULT_CONCURRENCY)
+        assertEquals(selectable, AggregateSearch.CONCURRENCY)
     }
 
     /** 总预算耗尽时不再逐个空等：未启动的源直接记「总预算耗尽」，attempts 仍完整 */

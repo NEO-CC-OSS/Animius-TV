@@ -54,6 +54,9 @@ fun createHttpClient(
 object DownloadManager {
     private val httpClient = createHttpClient()
 
+    /** HTTP 文本响应：状态码 + 正文。`getHtml` 不判状态（403 挑战页也会当正文返回） */
+    data class HttpText(val status: Int, val body: String)
+
     /*private const val FAKE_BASE_URL = "http://www.example.com"
 
     private val client = OkHttpClient.Builder()
@@ -87,8 +90,19 @@ object DownloadManager {
         headers: Map<String, String> = emptyMap(),
         connectTimeoutMs: Long? = null,
         requestTimeoutMs: Long? = null,
-    ): String {
-        val html = httpClient.get(url) {
+    ): String = getHtmlWithStatus(url, headers, connectTimeoutMs, requestTimeoutMs).body
+
+    /**
+     * 带 HTTP 状态码的 GET（源侧错误分类 S-3）：403/429 挑战页可以识别成「被限流/验证码」，
+     * 不再被 `getHtml` 当成正常正文 → 解析 0 命中 → 误报「搜索无匹配」。
+     */
+    suspend fun getHtmlWithStatus(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        connectTimeoutMs: Long? = null,
+        requestTimeoutMs: Long? = null,
+    ): HttpText {
+        val response = httpClient.get(url) {
             headers {
                 headers.forEach { (key, value) ->
                     append(key, value)
@@ -100,8 +114,8 @@ object DownloadManager {
                     requestTimeoutMs?.let { requestTimeoutMillis = it }
                 }
             }
-        }.bodyAsText()
-        return html
+        }
+        return HttpText(response.status.value, response.bodyAsText())
     }
 
     /*
@@ -154,6 +168,5 @@ val interceptor = Interceptor { chain: Interceptor.Chain ->
 
     chain.proceed(request)
 }*/
-
 
 
