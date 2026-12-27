@@ -10,6 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   结构不符）→ 2 分钟、晚 1.5 s。**只影响排序与启动延迟，不剔除地址**；
  * - 同源一个地址 403、另一个地址成功 → 只记那个坏地址，不把整个源记成风控；
  * - 成功会清掉该地址的失败记忆并更新上次成功域名。
+ * - 两份记忆互相独立：清「上次成功」提示（[clearPreferred] / [invalidateIf]）**绝不动地址级冷却**，
+ *   地址级失败只由该地址重新成功（[remember] / [clearFailure]）或到期清除。
  *
  * 线程安全，可被并发请求同时读写。每次请求在开始时取候选快照，请求过程只认本次实际成功域名。
  */
@@ -44,16 +46,29 @@ internal class CmsDomainMemory(
         val current = entry ?: return null
         val age = now() - current.atMs
         if (age < 0 || age >= ttlMs) {
-            clear()
+            clearPreferred()
             return null
         }
         return current.domain
     }
 
-    /** 本次失败的域名若是当前记忆则清除（不误伤并发请求刚写入的新成功域名） */
+    /**
+     * 本次失败的域名若是「上次成功」提示则清掉它（不误伤并发请求刚写入的新成功域名）。
+     * **只清提示，不动地址级失败冷却**（2.1.1 / 07 QA 复审 P1：以前这里连 failures 一起清，
+     * 「上次成功的地址一旦 403」刚记上的地址冷却立刻被抹掉）。
+     */
     fun invalidateIf(domain: String) {
         val normalized = CmsDomainPolicy.canonical(domain)
-        if (entry?.domain == normalized) clear()
+        if (entry?.domain == normalized) clearPreferred()
+    }
+
+    /**
+     * 某个地址本次失败的统一入口：记该地址的地址级冷却 + 清掉它的「上次成功」提示。
+     * 冷却与提示是两份独立记忆——清提示不会把刚记的冷却清掉。
+     */
+    fun onAddressFailure(domain: String, risk: Boolean) {
+        markFailure(domain, risk)
+        invalidateIf(domain)
     }
 
     /** 记一次地址级失败（risk=true 是 403/429/验证码，否则普通失败） */
@@ -97,9 +112,9 @@ internal class CmsDomainMemory(
         return healthy + normal + risk
     }
 
-    fun clear() {
+    /** 只清「上次成功」提示，地址级冷却保留（冷却只由该地址成功或到期清除） */
+    fun clearPreferred() {
         entry = null
-        failures.clear()
     }
 
     companion object {

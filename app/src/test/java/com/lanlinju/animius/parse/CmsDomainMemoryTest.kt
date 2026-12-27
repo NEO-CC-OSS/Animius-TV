@@ -42,10 +42,10 @@ class CmsDomainMemoryTest {
     }
 
     @Test
-    fun `clear forgets domain`() {
+    fun `clearPreferred forgets domain`() {
         val memory = CmsDomainMemory(ttlMs = 300_000L, now = { 1_000L })
         memory.remember("https://b.example.com")
-        memory.clear()
+        memory.clearPreferred()
         assertNull(memory.preferred())
     }
 
@@ -125,6 +125,73 @@ class CmsDomainMemoryTest {
         assertEquals(
             listOf("https://a.example.com", "https://b.example.com"),
             memory.orderCandidates(listOf("https://a.example.com", "https://b.example.com")),
+        )
+    }
+
+    // ------------------------------------------- 2.1.1 / 07 QA 复审 P1：清提示不能连地址冷却一起清
+
+    @Test
+    fun `invalidating the preferred address keeps its risk cooldown`() {
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { 1_000L })
+        memory.remember("https://a.example.com")
+        memory.markFailure("https://a.example.com", risk = true)
+        memory.invalidateIf("https://a.example.com")
+
+        assertNull(memory.preferred())
+        assertEquals(CmsDomainMemory.AddressHealth.RISK, memory.healthOf("https://a.example.com"))
+        assertEquals(3_000L, memory.delayMs("https://a.example.com"))
+        // 下次请求该地址排在健康地址之后（最后），但仍在候选里
+        assertEquals(
+            listOf("https://b.example.com", "https://a.example.com"),
+            memory.orderCandidates(listOf("https://a.example.com", "https://b.example.com")),
+        )
+    }
+
+    @Test
+    fun `address failure callback records cooldown and only drops the preferred hint`() {
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { 1_000L })
+        memory.remember("https://a.example.com")
+        // CmsSource.onDomainFailure 走的就是这个方法：先记地址冷却，再清提示
+        memory.onAddressFailure("https://a.example.com", risk = true)
+
+        assertNull(memory.preferred())
+        assertEquals(CmsDomainMemory.AddressHealth.RISK, memory.healthOf("https://a.example.com"))
+        assertEquals(3_000L, memory.delayMs("https://a.example.com"))
+        assertEquals(
+            listOf("https://b.example.com", "https://a.example.com"),
+            memory.orderCandidates(listOf("https://a.example.com", "https://b.example.com")),
+        )
+    }
+
+    @Test
+    fun `normal address failure callback keeps its normal cooldown`() {
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { 1_000L })
+        memory.remember("https://a.example.com")
+        memory.onAddressFailure("https://a.example.com", risk = false)
+
+        assertNull(memory.preferred())
+        assertEquals(
+            CmsDomainMemory.AddressHealth.NORMAL_COOLDOWN,
+            memory.healthOf("https://a.example.com"),
+        )
+        assertEquals(1_500L, memory.delayMs("https://a.example.com"))
+    }
+
+    @Test
+    fun `expiring the preferred hint keeps address cooldowns`() {
+        var now = 1_000L
+        val memory = CmsDomainMemory(
+            ttlMs = 300_000L,
+            now = { now },
+            normalCooldownMs = 1_000_000L,
+        )
+        memory.remember("https://a.example.com")
+        memory.markFailure("https://b.example.com", risk = false)
+        now += 300_000L
+        assertNull(memory.preferred())
+        assertEquals(
+            CmsDomainMemory.AddressHealth.NORMAL_COOLDOWN,
+            memory.healthOf("https://b.example.com"),
         )
     }
 }

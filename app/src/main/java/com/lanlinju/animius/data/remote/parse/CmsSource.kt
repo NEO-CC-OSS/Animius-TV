@@ -148,20 +148,21 @@ abstract class CmsSource : AnimeSource {
                         else maxOf(CmsDomainFailover.SECONDARY_STAGGER_MS, domainMemory.delayMs(domain))
                     },
                     onDomainFailure = { domain, _, risk ->
-                        // 地址级冷却只记这个地址；不把整个源记成风控（源级由上层按本次整体结果记）
-                        domainMemory.markFailure(domain, risk)
-                        domainMemory.invalidateIf(domain)
+                        // 地址级冷却只记这个地址；不把整个源记成风控（源级由上层按本次整体结果记）。
+                        // onAddressFailure = 记该地址冷却 + 只清「上次成功」提示（不清冷却）。
+                        domainMemory.onAddressFailure(domain, risk)
                     },
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // 全部候选失败：本次首选（短期记忆）立即降级/清除，不长期固定死域名
+            // 全部候选失败：只清「上次成功」提示（不长期固定死域名）；地址级冷却已在 onDomainFailure 记好，不受影响
             if (preferredAtStart != null) domainMemory.invalidateIf(preferredAtStart)
             throw e
         }
         if (outcome == null) {
+            // 超时：同样只清「上次成功」提示，不动地址级冷却
             if (preferredAtStart != null) domainMemory.invalidateIf(preferredAtStart)
             val hosts = synchronized(tried) { tried.toList() }
                 .joinToString("、") { it.substringAfter("://").trimEnd('/') }

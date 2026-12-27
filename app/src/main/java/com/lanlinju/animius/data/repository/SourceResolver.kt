@@ -498,7 +498,8 @@ class SourceResolver @Inject constructor(
                     // 缓存源不取消，继续跑到 12 s/总预算
                     val rest = modes.filterNot { it == cachedMode }
                     val restHealthy = rest.count { healthStore.health(it) == SourceHealth.HEALTHY }
-                    val reportConcurrency = restHealthy.coerceAtLeast(1)
+                    // 5 s 超窗时缓存源仍在飞，进度里的并发数把它算上（快速失败则只剩其余源）
+                    val reportConcurrency = (restHealthy + if (cacheSpilled) 1 else 0).coerceAtLeast(1)
                     rest.forEachIndexed { index, mode ->
                         launchProbe(
                             mode = mode,

@@ -82,46 +82,48 @@ class SourceHealthStore internal constructor(
 
     /** 成功：清掉该源的风控 / 普通冷却 / 快速路径跳过 */
     fun clear(mode: SourceMode) {
-        synchronized(lock) { records[mode] = Record() }
-        val prefs = prefs() ?: return
-        runCatching {
-            prefs.edit()
-                .remove(KEY_RISK + mode.name)
-                .remove(KEY_NORMAL + mode.name)
-                .remove(KEY_FAST_PATH + mode.name)
-                .apply()
+        synchronized(lock) {
+            records[mode] = Record()
+            val prefs = prefs() ?: return
+            runCatching {
+                prefs.edit()
+                    .remove(KEY_RISK + mode.name)
+                    .remove(KEY_NORMAL + mode.name)
+                    .remove(KEY_FAST_PATH + mode.name)
+                    .apply()
+            }
         }
     }
 
-    private fun record(mode: SourceMode): Record = synchronized(lock) {
-        records[mode]?.let { return@synchronized it }
+    /**
+     * 有 SharedPreferences 时**每次直接读 prefs，不走内存缓存**：换集/串行路径仍用 [SourceRiskMemory.mark]
+     * 写同一批 `source_risk_at_<mode>` key，内存缓存会让同进程两条路径看到的风控记忆不一致
+     * （2.1.1 / 07 QA 非阻塞项）。只有拿不到 prefs（JVM 单测）时才退回内存 map。
+     */
+    private fun record(mode: SourceMode): Record {
         val prefs = prefs()
-        val loaded = if (prefs != null) {
-            Record(
+        if (prefs != null) {
+            return Record(
                 riskAt = runCatching { prefs.getLong(KEY_RISK + mode.name, 0L) }.getOrDefault(0L),
                 normalAt = runCatching { prefs.getLong(KEY_NORMAL + mode.name, 0L) }.getOrDefault(0L),
                 fastPathAt = runCatching { prefs.getLong(KEY_FAST_PATH + mode.name, 0L) }.getOrDefault(0L),
             )
-        } else {
-            Record()
         }
-        records[mode] = loaded
-        loaded
+        return synchronized(lock) { records[mode] ?: Record() }
     }
 
     private fun update(mode: SourceMode, transform: (Record) -> Record) {
-        val updated = synchronized(lock) {
+        synchronized(lock) {
             val next = transform(record(mode))
             records[mode] = next
-            next
-        }
-        val prefs = prefs() ?: return
-        runCatching {
-            prefs.edit()
-                .putLong(KEY_RISK + mode.name, updated.riskAt)
-                .putLong(KEY_NORMAL + mode.name, updated.normalAt)
-                .putLong(KEY_FAST_PATH + mode.name, updated.fastPathAt)
-                .apply()
+            val prefs = prefs() ?: return
+            runCatching {
+                prefs.edit()
+                    .putLong(KEY_RISK + mode.name, next.riskAt)
+                    .putLong(KEY_NORMAL + mode.name, next.normalAt)
+                    .putLong(KEY_FAST_PATH + mode.name, next.fastPathAt)
+                    .apply()
+            }
         }
     }
 
