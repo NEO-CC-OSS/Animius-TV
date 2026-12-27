@@ -13,6 +13,10 @@ import com.lanlinju.animius.application.AnimeApplication
  * 记录时机：`SourceResolver` 在**单个源失败时即时**记录（不是等整轮失败），
  * 这样「当前源 403、兜底源顶上」这种最常见情况也能被记住。
  * 排序是纯函数 [order]，窗口判断是纯函数 [isWithinWindow]，都便于单测。
+ *
+ * 2.1.1 / 07：详情选源改用 [SourceHealthStore]（同样用 `source_risk_at_<mode>` 这个 key，
+ * 另加普通失败冷却与缓存快速路径跳过）；本对象继续服务串行 `resolve` 与换集 `resolveEpisode`
+ * 的候选排序（行为不变）。
  */
 object SourceRiskMemory {
 
@@ -39,11 +43,13 @@ object SourceRiskMemory {
     }
 
     /**
-     * 纯函数：时间戳 [at] 是否落在 [now] 的软跳过窗口内。
-     * 边界：`at == 0`（从未记录）与「恰好 2 小时」都算过期；时钟回拨（`now < at`）视为不在窗口。
+     * 纯函数：时间戳 [at] 是否落在 [now] 的软跳过窗口内（窗口长度默认 [SKIP_WINDOW_MS]）。
+     * 边界：`at == 0`（从未记录）与「恰好到窗口」都算过期；时钟回拨（`now < at`）视为不在窗口。
+     *
+     * 2.1.1 / 07 起 [windowMs] 可传（详情选源的普通失败冷却 10 分钟用）。
      */
-    fun isWithinWindow(at: Long, now: Long): Boolean =
-        at > 0L && now - at in 0L until SKIP_WINDOW_MS
+    fun isWithinWindow(at: Long, now: Long, windowMs: Long = SKIP_WINDOW_MS): Boolean =
+        at > 0L && now - at in 0L until windowMs
 
     /**
      * 纯函数：把 [risked] 里的源排到最后，其余保持原顺序。

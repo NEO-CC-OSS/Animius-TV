@@ -7,6 +7,7 @@ import com.lanlinju.animius.data.remote.parse.CmsResponseValidator
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.Collections
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -330,5 +331,116 @@ class CmsDomainFailoverTest {
         assertTrue(calls.containsAll(listOf("https://a.com", "https://b.com", "https://c.com")))
         assertTrue(calls.contains("https://r1.com"))
         assertFalse(calls.contains("https://r2.com"))
+    }
+
+    // ---------------------------------------------------------------- 2.1.1 / 07 主要错误与风控标志
+
+    @Test
+    fun `primary error keeps the 403 risk even when later candidates time out or return garbage`() {
+        val error = assertThrows(CmsDomainException::class.java) {
+            runBlocking {
+                failover().fetch(
+                    domains = listOf("https://a.com", "https://b.com", "https://c.com"),
+                    fetch = { domain ->
+                        when (domain) {
+                            "https://a.com" ->
+                                throw IllegalStateException("Lz：HTTP 403（疑似人机验证/限流）")
+
+                            "https://b.com" -> throw SocketTimeoutException("connect timed out")
+                            else -> "<html>garbage</html>"
+                        }
+                    },
+                )
+            }
+        }
+        val message = error.message.orEmpty()
+        assertTrue("应写「主要错误」而不是「最后错误」：$message", message.contains("主要错误"))
+        assertFalse(message.contains("最后错误"))
+        assertTrue("403 不应被后面的超时/结构错误覆盖：$message", message.contains("403"))
+        assertTrue("同源全失败且含风控信号 → 结构化风控标志", error.riskControl)
+    }
+
+    @Test
+    fun `all candidates failing without risk yields a non risk exception`() {
+        val error = assertThrows(CmsDomainException::class.java) {
+            runBlocking {
+                failover().fetch(
+                    domains = listOf("https://a.com", "https://b.com"),
+                    fetch = { throw IOException("Connection reset") },
+                )
+            }
+        }
+        assertFalse(error.riskControl)
+    }
+
+    @Test
+    fun `one address risk with another success reports only the bad address`() = runBlocking {
+        val failed = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
+        val outcome = failover(staggerMs = 0L).fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                if (domain == "https://a.com") {
+                    throw IllegalStateException("Lz：HTTP 403（疑似人机验证/限流）")
+                }
+                delay(30)
+                okBody
+            },
+            onDomainFailure = { domain, _, risk -> failed += domain to risk },
+        )
+        assertEquals("https://b.com", outcome.domain)
+        // 只回调失败的地址（且是风控）；成功地址/整个源都不算失败
+        assertEquals(listOf("https://a.com" to true), failed.toList())
+    }
+
+    @Test
+    fun `onDomainFailure marks non risk failures without risk flag`() = runBlocking {
+        val failed = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
+        val outcome = failover(staggerMs = 0L).fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                if (domain == "https://a.com") {
+                    throw SocketTimeoutException("connect timed out")
+                }
+                delay(30)
+                okBody
+            },
+            onDomainFailure = { domain, _, risk -> failed += domain to risk },
+        )
+        assertEquals("https://b.com", outcome.domain)
+        assertEquals(listOf("https://a.com" to false), failed.toList())
+    }
+
+    @Test
+    fun `delayFor delays a cooled address while the first candidate starts immediately`() = runBlocking {
+        val startedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val outcome = failover(staggerMs = 0L).fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                startedAt[domain] = System.currentTimeMillis()
+                if (domain == "https://a.com") throw IOException("reset") else okBody
+            },
+            delayFor = { _, domain -> if (domain == "https://b.com") 80L else 0L },
+        )
+        assertEquals("https://b.com", outcome.domain)
+        val gap = startedAt.getValue("https://b.com") - startedAt.getValue("https://a.com")
+        assertTrue("冷却地址应晚启动，实际 ${gap}ms", gap >= 60)
+    }
+
+    @Test
+    fun `accept failure text no longer says 403 or captcha`() = runBlocking {
+        val error = assertThrows(CmsDomainException::class.java) {
+            runBlocking {
+                failover(staggerMs = 0L).fetch(
+                    domains = listOf("https://a.com"),
+                    fetch = { "<html>garbage</html>" },
+                    accept = CmsResponseValidator::isDetailResponse,
+                )
+            }
+        }
+        val message = error.message.orEmpty()
+        assertTrue(message.contains("结构不符"))
+        assertFalse("结构不符不应被写成 403/验证码（会误记风控）：$message", message.contains("403"))
+        assertFalse(message.contains("验证码"))
+        assertFalse(error.riskControl)
     }
 }

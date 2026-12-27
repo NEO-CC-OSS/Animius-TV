@@ -12,6 +12,8 @@ import com.lanlinju.animius.data.repository.RoomRepositoryImpl
 import com.lanlinju.animius.data.repository.SourceMatchStore
 import com.lanlinju.animius.domain.repository.RoomRepository
 import com.lanlinju.animius.util.ANIME_DATABASE
+import com.lanlinju.animius.util.SourceHealthStore
+import com.lanlinju.animius.util.SourceSchedule
 import com.lanlinju.animius.util.createHttpClient
 import com.lanlinju.animius.util.preferences
 import dagger.Module
@@ -75,6 +77,18 @@ object AppModule {
     @Provides
     fun providesSourceMatchStore(@ApplicationContext context: Context): SourceMatchStore {
         return FileSourceMatchStore(context)
+    }
+
+    /** 详情选源时间参数（2.1.1 / 07：缓存快速路径 5 s、普通冷却 10 min、风控 2 h 等，常量可调） */
+    @Singleton
+    @Provides
+    fun providesSourceSchedule(): SourceSchedule = SourceSchedule()
+
+    /** 详情选源源级健康记忆（风控/普通失败/快速路径跳过，跨请求生效） */
+    @Singleton
+    @Provides
+    fun providesSourceHealthStore(schedule: SourceSchedule): SourceHealthStore {
+        return SourceHealthStore(schedule)
     }
 
     @Singleton

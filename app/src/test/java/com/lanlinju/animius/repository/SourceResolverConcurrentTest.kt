@@ -11,6 +11,8 @@ import com.lanlinju.animius.data.repository.SourceMatch
 import com.lanlinju.animius.data.repository.SourceMatchStore
 import com.lanlinju.animius.data.repository.SourceResolveResult
 import com.lanlinju.animius.data.repository.SourceResolver
+import com.lanlinju.animius.util.SourceHealth
+import com.lanlinju.animius.util.SourceHealthStore
 import com.lanlinju.animius.util.SourceMode
 import java.time.Duration
 import java.time.Instant
@@ -151,14 +153,20 @@ class SourceResolverConcurrentTest {
         assertEquals(3, api.maxInFlight.get())
     }
 
+    /**
+     * 2.1.1 / 07：删除「concurrency/riskStreak 局部降级」（一次调用里 4→3→2→1 没有下一批、
+     * 下次又回 4 的假降级），改为持久记忆驱动：风控失败记进 [SourceHealthStore]，下一次调用
+     * 这些源排后并晚 3 s 再试；同一次调用里的并发档位不再变化。
+     */
     @Test
-    fun `risk control failures degrade concurrency step by step`() = runBlocking {
+    fun `risk control failures are remembered across calls instead of local degrade`() = runBlocking {
         val api = FakeAnimeApi(
             search = { _, _ -> throw IllegalStateException("HTTP 403 Forbidden") },
         )
+        val health = SourceHealthStore()
         val progress = Collections.synchronizedList(mutableListOf<ResolveProgress>())
 
-        val result = SourceResolver(api, FakeStore()).resolveConcurrent(
+        val result = SourceResolver(api, FakeStore(), health).resolveConcurrent(
             title = "测试番",
             currentMode = SourceMode.Lz,
             now = now,
@@ -170,8 +178,12 @@ class SourceResolverConcurrentTest {
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
         assertEquals(4, result.attempts.size)
-        // 3 → 2 → 1（串行）：连续风控后每批都降一档
-        assertEquals(listOf(3, 2), progress.map { it.concurrency }.distinct())
+        // 同一次调用内不再有 3→2→1 的局部降级
+        assertEquals(1, progress.map { it.concurrency }.distinct().size)
+        // 风控记忆是持久的：4 个在用源都被记为风控（下次晚 3 s、排最后）
+        SourceMode.entries.filter { it.selectable }.forEach {
+            assertEquals(SourceHealth.RISK, health.health(it))
+        }
     }
 
     @Test
@@ -193,11 +205,11 @@ class SourceResolverConcurrentTest {
     }
 
     /**
-     * 降级口径：批内无成功且风控失败 ≥2 就累计，不再要求「整批全是风控」。
-     * 2 个 403 混 1 个业务性失败也要降档（旧口径会清零，永远降不下来）。
+     * 2 个 403 + 2 个业务性失败：403 的两个源记风控 2 小时，业务失败的源不记冷却
+     * （否则冷门番会把源打进冷却）。
      */
     @Test
-    fun `two risk failures mixed with a business failure still degrade concurrency`() = runBlocking {
+    fun `risk failures are cooled down while business failures are not`() = runBlocking {
         val api = FakeAnimeApi(
             search = { mode, _ ->
                 when (mode) {
@@ -208,22 +220,23 @@ class SourceResolverConcurrentTest {
                 }
             },
         )
-        val progress = Collections.synchronizedList(mutableListOf<ResolveProgress>())
+        val health = SourceHealthStore()
 
-        val result = SourceResolver(api, FakeStore()).resolveConcurrent(
+        val result = SourceResolver(api, FakeStore(), health).resolveConcurrent(
             title = "测试番",
             currentMode = SourceMode.Lz,
             now = now,
             deadlineMillis = deadline,
             maxConcurrency = 3,
-            onProgress = { progress += it },
         )
 
         assertTrue(result is SourceResolveResult.Failure)
         result as SourceResolveResult.Failure
         assertEquals(4, result.attempts.size)
-        // 第 1 批 2×403 + 1×无匹配 → 降到 2；第 2 批业务性失败不再降
-        assertEquals(listOf(3, 2), progress.map { it.concurrency }.distinct())
+        assertEquals(SourceHealth.RISK, health.health(SourceMode.Lz))
+        assertEquals(SourceHealth.RISK, health.health(SourceMode.Bf))
+        assertEquals(SourceHealth.HEALTHY, health.health(SourceMode.Md))
+        assertEquals(SourceHealth.HEALTHY, health.health(SourceMode.Silisili))
     }
 
     /** 卡 §5「最坏 ≤20s」：并发路径的总预算必须收在 20s 内（串行仍用 45s） */

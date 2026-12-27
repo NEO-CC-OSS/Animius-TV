@@ -132,14 +132,26 @@ abstract class CmsSource : AnimeSource {
             userDomain = userDomainOrNull(),
             builtIn = CANDIDATE_DOMAINS,
         )
+        // 2.1.1 / 07 地址级冷却：健康地址在前（保持原顺序）→ 普通冷却 → 风控；不剔除任何地址
+        val ordered = domainMemory.orderCandidates(candidates)
         val outcome = try {
             withTimeoutOrNull(DOMAIN_FAILOVER_BUDGET_MS) {
                 failover.fetch(
-                    domains = candidates,
+                    domains = ordered,
                     fetch = { domain -> fetchText(domain + target) },
                     accept = accept,
                     onExhausted = { triedDomains -> remoteDomains(triedDomains) },
                     onTry = { domain -> tried += domain },
+                    delayFor = { index, domain ->
+                        // 首个候选（最健康的一个）立即发；其余：普通候选 500 ms、普通冷却 1.5 s、风控 3 s
+                        if (index == 0) 0L
+                        else maxOf(CmsDomainFailover.SECONDARY_STAGGER_MS, domainMemory.delayMs(domain))
+                    },
+                    onDomainFailure = { domain, _, risk ->
+                        // 地址级冷却只记这个地址；不把整个源记成风控（源级由上层按本次整体结果记）
+                        domainMemory.markFailure(domain, risk)
+                        domainMemory.invalidateIf(domain)
+                    },
                 )
             }
         } catch (e: CancellationException) {
@@ -193,12 +205,12 @@ abstract class CmsSource : AnimeSource {
             connectTimeoutMs = CONNECT_TIMEOUT_MS,
             requestTimeoutMs = REQUEST_TIMEOUT_MS,
         )
-        // 源侧错误分类（S-3）：403/429 是站点主动拒绝，带状态码抛出，别让上层误判成「搜索无匹配」
+        // 源侧错误分类（S-3）：403/429 是站点主动拒绝，带结构化风控标志抛出，别让上层误判成「搜索无匹配」
         if (result.status == 403 || result.status == 429) {
-            throw IllegalStateException("$modeTag：HTTP ${result.status}（疑似人机验证/限流）")
+            throw CmsHttpStatusException(result.status, "$modeTag：HTTP ${result.status}（疑似人机验证/限流）")
         }
         if (result.status !in 200..299) {
-            throw IllegalStateException("$modeTag：HTTP ${result.status}")
+            throw CmsHttpStatusException(result.status, "$modeTag：HTTP ${result.status}")
         }
         return result.body
     }
@@ -326,10 +338,8 @@ abstract class CmsSource : AnimeSource {
             // 去 BOM/空白：带 BOM 的 JSON 不能被误判成挑战页
             val trimmed = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
             if (!CmsDomainPolicy.looksLikeJsonObject(trimmed)) {
-                // 关键词要能命中 SourceRiskSignal（403/验证码/challenge），否则风控降级不会触发
-                throw IllegalStateException(
-                    "$modeTag：返回非 JSON（疑似挑战页/验证码/403 或站点改版）",
-                )
+                // 2.1.1 / 07：文案不再带「403/验证码」字样（结构不符不是风控，不能误记风控冷却）
+                throw IllegalStateException("$modeTag：返回非 JSON（疑似站点改版）")
             }
             val root = try {
                 JSON.parseToJsonElement(trimmed) as? JsonObject

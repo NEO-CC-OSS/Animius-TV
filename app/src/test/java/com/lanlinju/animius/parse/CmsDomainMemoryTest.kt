@@ -57,4 +57,74 @@ class CmsDomainMemoryTest {
         now = 1_000L
         assertNull(memory.preferred())
     }
+
+    // ---------------------------------------------------------------- 2.1.1 / 07 地址级冷却
+
+    @Test
+    fun `normal address failure cools down for two minutes with a one and a half second delay`() {
+        var now = 1_000L
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { now })
+        memory.markFailure("https://a.example.com", risk = false)
+        assertEquals(
+            CmsDomainMemory.AddressHealth.NORMAL_COOLDOWN,
+            memory.healthOf("https://a.example.com"),
+        )
+        assertEquals(1_500L, memory.delayMs("https://a.example.com"))
+        now += 2 * 60 * 1000L - 1
+        assertEquals(
+            CmsDomainMemory.AddressHealth.NORMAL_COOLDOWN,
+            memory.healthOf("https://a.example.com"),
+        )
+        now += 1
+        assertEquals(CmsDomainMemory.AddressHealth.HEALTHY, memory.healthOf("https://a.example.com"))
+        assertEquals(0L, memory.delayMs("https://a.example.com"))
+    }
+
+    @Test
+    fun `risk address failure cools down for ten minutes with a three second delay`() {
+        var now = 1_000L
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { now })
+        memory.markFailure("https://a.example.com", risk = true)
+        assertEquals(CmsDomainMemory.AddressHealth.RISK, memory.healthOf("https://a.example.com"))
+        assertEquals(3_000L, memory.delayMs("https://a.example.com"))
+        now += 10 * 60 * 1000L - 1
+        assertEquals(CmsDomainMemory.AddressHealth.RISK, memory.healthOf("https://a.example.com"))
+        now += 1
+        assertEquals(CmsDomainMemory.AddressHealth.HEALTHY, memory.healthOf("https://a.example.com"))
+    }
+
+    @Test
+    fun `a failing address only affects itself`() {
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { 1_000L })
+        memory.markFailure("https://a.example.com", risk = true)
+        assertEquals(CmsDomainMemory.AddressHealth.HEALTHY, memory.healthOf("https://b.example.com"))
+        assertEquals(0L, memory.delayMs("https://b.example.com"))
+    }
+
+    @Test
+    fun `order puts healthy addresses first then normal cooldown then risk`() {
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { 1_000L })
+        memory.markFailure("https://a.example.com", risk = true)
+        memory.markFailure("https://b.example.com", risk = false)
+        val ordered = memory.orderCandidates(
+            listOf("https://a.example.com", "https://b.example.com", "https://c.example.com"),
+        )
+        assertEquals(
+            listOf("https://c.example.com", "https://b.example.com", "https://a.example.com"),
+            ordered,
+        )
+    }
+
+    @Test
+    fun `success clears the address failure and all candidates are kept`() {
+        val memory = CmsDomainMemory(ttlMs = 300_000L, now = { 1_000L })
+        memory.markFailure("https://a.example.com", risk = true)
+        memory.remember("https://a.example.com")
+        assertEquals(CmsDomainMemory.AddressHealth.HEALTHY, memory.healthOf("https://a.example.com"))
+        // 仍全试不剔除
+        assertEquals(
+            listOf("https://a.example.com", "https://b.example.com"),
+            memory.orderCandidates(listOf("https://a.example.com", "https://b.example.com")),
+        )
+    }
 }

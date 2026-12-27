@@ -231,7 +231,7 @@ class SourceResolverRecallTest {
     }
 
     @Test
-    fun `risk control failures still degrade concurrency`() = runBlocking {
+    fun `risk control failures keep their risk reason without local degrade`() = runBlocking {
         val api = FakeAnimeApi(
             search = { _, _, _ -> throw IllegalStateException("HTTP 403 Forbidden") },
         )
@@ -251,7 +251,8 @@ class SourceResolverRecallTest {
         assertEquals(4, result.attempts.size)
         // 探测异常照旧整源失败，风控文本没被吞成「搜索无匹配」
         assertTrue(result.attempts.all { SourceRiskSignal.isRiskControl(it.reason) })
-        assertEquals(listOf(3, 2), progress.map { it.concurrency }.distinct())
+        // 2.1.1 / 07：同一调用内不再局部降档（改由持久记忆：下次这些源排后并晚 3 s）
+        assertEquals(1, progress.map { it.concurrency }.distinct().size)
     }
 
     /** 2026-12-26 起 Agedm 停用：含假名的查询不再发给任何在用源 */
