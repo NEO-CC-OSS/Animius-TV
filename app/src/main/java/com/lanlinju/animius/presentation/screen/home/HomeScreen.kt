@@ -87,7 +87,6 @@ import com.lanlinju.animius.presentation.component.MediaSmall
 import com.lanlinju.animius.presentation.component.MediaSmallRow
 import com.lanlinju.animius.presentation.component.StateHandler
 import com.lanlinju.animius.presentation.component.TranslucentStatusBarLayout
-import com.lanlinju.animius.presentation.component.tvFocus
 import com.lanlinju.animius.util.log
 import com.lanlinju.animius.presentation.component.WarningMessage
 import com.lanlinju.animius.util.KEY_HOME_BACKGROUND_URI
@@ -162,7 +161,6 @@ fun HomeScreen(
                             useGridLayout = useGridLayout,
                             isWideScreen = isWideScreen,
                             homeBackgroundColor = homeBackgroundColor,
-                            onSwitchGridLayout = { useGridLayout = it },
                             onItemClick = { anime ->
                                 if (anime.metadataId > 0) {
                                     onNavigateToMetadataDetail(anime.metadataId, anime.title)
@@ -188,7 +186,6 @@ private fun HomeContent(
     useGridLayout: Boolean,
     isWideScreen: Boolean,
     homeBackgroundColor: Color,
-    onSwitchGridLayout: (Boolean) -> Unit,
     onItemClick: (Anime) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -203,13 +200,6 @@ private fun HomeContent(
                 .padding(vertical = padding),
             verticalArrangement = Arrangement.spacedBy(padding),
         ) {
-            if (isWideScreen) {
-                HomeTile(
-                    useGridLayout = useGridLayout,
-                    onSwitchGridLayout = onSwitchGridLayout
-                )
-            }
-
             if (useGridLayout) {
                 GridLayoutTabs(
                     data = data,
@@ -489,14 +479,22 @@ fun HomeBackground(
     }
 }
 
+/**
+ * 首页左上角的标题块（2.1.1 / 08）。
+ *
+ * - 宽屏/TV：**什么都不显示**——原「当前源名」那行（还是个按了没反应的 clickable 空焦点项）已删，
+ *   首页/周表/搜索内容都来自元数据，与源站无关；
+ * - 手机非宽屏：保留「动漫」大字（点它选首页背景图）与布局切换按钮。
+ */
 @Composable
-private fun HomeTile(
+internal fun HomeTile(
     modifier: Modifier = Modifier,
     useGridLayout: Boolean,
     onSwitchGridLayout: (Boolean) -> Unit,
     onClick: () -> Unit = {},
 ) {
     val isWideScreen = isWideScreen(LocalContext.current)
+    if (isWideScreen) return
     Row(
         modifier = modifier
             .fillMaxWidth(),
@@ -507,43 +505,23 @@ private fun HomeTile(
             modifier = Modifier
                 .padding(
                     start = dimensionResource(Res.dimen.large_padding),
-                    bottom = if (!isWideScreen) dimensionResource(Res.dimen.medium_padding) else 0.dp
+                    bottom = dimensionResource(Res.dimen.medium_padding)
                 )
         ) {
-            if (!isWideScreen) {
-                Text(
-                    text = stringResource(Res.string.lbl_anime),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    style = MaterialTheme.typography.displayMedium,
-                    modifier = Modifier.clickable { onClick() }
-                )
-            }
             Text(
-                text = SourceHolder.currentSourceMode.name,
+                text = stringResource(Res.string.lbl_anime),
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .offset(y = 8.dp)
-                    .padding(vertical = if (isWideScreen && useGridLayout) 8.dp else 0.dp)
-                    .tvFocus(shape = RoundedCornerShape(8.dp))
-                    .run {
-                        if (isWideScreen) {
-                            // 获取焦点
-                            clickable { }
-                        } else this
-                    }
+                style = MaterialTheme.typography.displayMedium,
+                modifier = Modifier.clickable { onClick() }
             )
         }
 
-        if (!isWideScreen) {
-            LayoutTypeSelector(
-                modifier = Modifier
-                    .padding(end = 24.dp, bottom = 16.dp),
-                checked = useGridLayout,
-                onCheckedChange = { onSwitchGridLayout(it) }
-            )
-        }
+        LayoutTypeSelector(
+            modifier = Modifier
+                .padding(end = 24.dp, bottom = 16.dp),
+            checked = useGridLayout,
+            onCheckedChange = { onSwitchGridLayout(it) }
+        )
     }
 }
 

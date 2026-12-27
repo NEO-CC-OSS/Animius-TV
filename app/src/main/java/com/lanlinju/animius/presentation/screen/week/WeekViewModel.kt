@@ -166,16 +166,6 @@ class WeekViewModel @Inject constructor(
         loadWeekData(forceRefresh = true)
     }
 
-    /**
-     * 切换数据源/修改域名时调用。
-     *
-     * 周表是元数据（与源站无关）：切源/改域名不需要重新取任何周表数据，也不重下轻包。
-     */
-    fun onSourceChanged() {
-        "META ui source changed ignore origin=${_metadataInfo.value.origin}"
-            .log("BehaviorTrace")
-    }
-
     fun checkVersionUpdate(context: Context) {
 
         _isUpdateCheckInProgress.value = true

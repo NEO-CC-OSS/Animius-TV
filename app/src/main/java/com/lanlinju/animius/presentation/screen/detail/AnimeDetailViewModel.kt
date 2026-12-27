@@ -24,6 +24,7 @@ import com.lanlinju.animius.presentation.navigation.Screen
 import com.lanlinju.animius.util.KEY_AD_FILTER_ENABLED
 import com.lanlinju.animius.util.KEY_AD_FILTER_HEURISTIC_ENABLED
 import com.lanlinju.animius.util.KEY_USE_DOWNLOAD_DIRECTORY
+import com.lanlinju.animius.util.DefaultSourcePreference
 import com.lanlinju.animius.util.FavouriteIdentity
 import com.lanlinju.animius.util.Resource
 import com.lanlinju.animius.util.SourceMode
@@ -259,7 +260,9 @@ class AnimeDetailViewModel @Inject constructor(
                 "DETAIL skeleton shown id=$metadataId title=$title".log("BehaviorTrace")
             }
 
-            // 并发选源（上限 3，先成功后取消其余）：所有设备统一，不再区分串行/并发
+            // 并发选源（先成功后取消其余）：所有设备统一，不再区分串行/并发
+            // 2.1.1 / 08：「默认播放源」是独立偏好（自动 = null，不带用户偏好）；
+            // currentMode 仍是条目所属源（收藏身份 favouriteKeyFor 依赖它），不参与排序。
             val result = sourceResolver.resolveConcurrent(
                 title = title,
                 originalTitle = item?.originalTitle.orEmpty(),
@@ -267,6 +270,7 @@ class AnimeDetailViewModel @Inject constructor(
                 expectedEpisodes = item?.totalEpisodes ?: 0,
                 metadataId = metadataId,
                 currentMode = mode,
+                preferredMode = DefaultSourcePreference.specified(),
                 onProgress = ::onResolveProgress,
             )
 

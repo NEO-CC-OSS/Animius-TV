@@ -77,7 +77,13 @@
     <string name="week_metadata_unavailable">番剧数据不可用，请检查网络（点此重试）</string>
     <string name="week_metadata_empty">本周暂无番剧（点此重试）</string>
     <string name="github_repo">GitHub仓库</string>
-    <string name="switch_source">切换动漫源</string>
+    <!-- 2.1.1 / 08：原「切换动漫源」入口已移除，改为默认设置里的「默认播放源」 -->
+    <string name="default_playback_source">默认播放源</string>
+    <string name="playback_source_auto">自动（推荐）</string>
+    <string name="playback_source_auto_summary">按可用性自动挑源，推荐</string>
+    <string name="default_playback_source_hint">指定源只在播放时优先尝试它，其他源仍会试；不影响首页、周表、搜索的内容</string>
+    <string name="source_summary_updated">源信息更新于 %1$s</string>
+    <string name="change">修改</string>
     <string name="check_update">检查更新</string>
     <string name="no_new_version">已是最新版本，无需更新</string>
     <string name="check_updates_failed">网络异常，检测更新失败，请稍后重试</string>
@@ -105,8 +111,8 @@
     <string name="default_settings">默认设置</string>
     <string name="default_domain">默认域名：%1$s</string>
     <string name="anime_source_domain">动漫源域名</string>
+    <string name="anime_source_domain_hint">先选源再改域名；留空保存即恢复默认域名；自动选源仍会尝试全部候选域名</string>
     <string name="enable_auto_rotate_orientation">播放器自动旋转屏幕</string>
-    <string name="modifier_domain">修改域名</string>
 
     <!-- 主题设置相关 -->
     <string name="system">System</string>

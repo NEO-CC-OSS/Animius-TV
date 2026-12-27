@@ -14,6 +14,8 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 
 const val KEY_SOURCE_MODE = "animeSourceMode"
+// 2.1.1 / 08 「默认播放源」：AUTO / 指定源名字；缺省时回退旧 KEY_SOURCE_MODE（见 DefaultSourcePreference）
+const val KEY_DEFAULT_SOURCE_MODE = "defaultSourceMode"
 const val KEY_HOME_BACKGROUND_URI = "homeBackgroundUri"
 const val KEY_AUTO_ORIENTATION_ENABLED = "autoOrientationEnabled"
 const val KEY_USE_GRID_LAYOUT = "useGridLayout"

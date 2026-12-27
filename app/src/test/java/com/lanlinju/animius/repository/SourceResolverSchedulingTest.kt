@@ -403,6 +403,78 @@ class SourceResolverSchedulingTest {
         )
     }
 
+    // ------------------------------------------------------------------ 2.1.1 / 08 默认播放源（preferredMode）
+
+    @Test
+    fun `auto mode carries no user preference and starts from the built-in order`() {
+        val resolver = SourceResolver(FakeApi(), FakeStore(), SourceHealthStore(schedule))
+        assertEquals(
+            listOf(SourceMode.Lz, SourceMode.Bf, SourceMode.Md, SourceMode.Silisili),
+            resolver.detailCandidates(preferredMode = null),
+        )
+    }
+
+    @Test
+    fun `specified playback source is first when healthy`() {
+        val resolver = SourceResolver(FakeApi(), FakeStore(), SourceHealthStore(schedule))
+        assertEquals(
+            listOf(SourceMode.Bf, SourceMode.Lz, SourceMode.Md, SourceMode.Silisili),
+            resolver.detailCandidates(preferredMode = SourceMode.Bf),
+        )
+        assertEquals(
+            listOf(SourceMode.Silisili, SourceMode.Lz, SourceMode.Bf, SourceMode.Md),
+            resolver.detailCandidates(preferredMode = SourceMode.Silisili),
+        )
+    }
+
+    @Test
+    fun `specified playback source in risk cooldown goes last but stays a candidate`() {
+        val health = SourceHealthStore(schedule)
+        health.markRisk(SourceMode.Bf)
+        val resolver = SourceResolver(FakeApi(), FakeStore(), health)
+        // 指定源不健康时按 07 的冷却排序让位，但仍会被试到（不剔除）
+        assertEquals(
+            listOf(SourceMode.Lz, SourceMode.Md, SourceMode.Silisili, SourceMode.Bf),
+            resolver.detailCandidates(preferredMode = SourceMode.Bf),
+        )
+    }
+
+    @Test
+    fun `auto mode still puts a cooled down built-in source after healthy ones`() {
+        val health = SourceHealthStore(schedule)
+        health.markNormalFailure(SourceMode.Lz)
+        val resolver = SourceResolver(FakeApi(), FakeStore(), health)
+        assertEquals(
+            listOf(SourceMode.Bf, SourceMode.Md, SourceMode.Silisili, SourceMode.Lz),
+            resolver.detailCandidates(preferredMode = null),
+        )
+    }
+
+    @Test
+    fun `specified playback source is the one started at zero when every source is unhealthy`() =
+        runBlocking {
+            val health = SourceHealthStore(schedule)
+            listOf(SourceMode.Lz, SourceMode.Bf, SourceMode.Md, SourceMode.Silisili).forEach {
+                health.markRisk(it)
+            }
+            val api = FakeApi(search = { _, _ -> emptyList() })
+            val result = SourceResolver(api, FakeStore(), health).resolveConcurrent(
+                title = "测试番",
+                currentMode = SourceMode.Lz,
+                preferredMode = SourceMode.Md,
+                now = now,
+                deadlineMillis = deadline(),
+            )
+            assertTrue(result is SourceResolveResult.Failure)
+            // 全部不健康 → 排序后第一个 t=0 立即发：指定源 Md
+            assertEquals(SourceMode.Md, api.searchCalls.first().first)
+            // 其余源仍然都被试过（只是晚 3 s / 缩短后的 riskDelayMs）
+            assertEquals(
+                setOf(SourceMode.Lz, SourceMode.Bf, SourceMode.Md, SourceMode.Silisili),
+                api.searchCalls.map { it.first }.toSet(),
+            )
+        }
+
     // ------------------------------------------------------------------ fakes
 
     private fun FakeStore.cache(mode: SourceMode, url: String) {

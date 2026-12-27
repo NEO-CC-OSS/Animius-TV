@@ -361,6 +361,9 @@ class SourceResolver @Inject constructor(
      * @param maxConcurrency 同时在飞的源上限，默认 [DEFAULT_CONCURRENCY]（= 在用源数 4）
      * @param deadlineMillis 整轮并发探测的总预算，默认 [CONCURRENT_OVERALL_TIMEOUT_MS]（20s）
      * @param onProgress 每启动一个源回调一次；`concurrency` = 本轮同时启动的健康源数
+     * @param preferredMode 「默认播放源」指定的源（2.1.1 / 08）：非 null 时只在排序上把这个源
+     *   排前（健康时最前），其他源仍会试；**null = 自动**（不带用户偏好，候选从内置
+     *   `FALLBACK_ORDER` 起按健康度/缓存排）。它不改变 [currentMode]（条目所属源）的任何用途。
      */
     suspend fun resolveConcurrent(
         title: String,
@@ -369,6 +372,7 @@ class SourceResolver @Inject constructor(
         expectedEpisodes: Int = 0,
         metadataId: Long = 0,
         currentMode: SourceMode,
+        preferredMode: SourceMode? = null,
         exclude: Set<SourceMode> = emptySet(),
         now: Instant = Instant.now(),
         deadlineMillis: Long = System.currentTimeMillis() + CONCURRENT_OVERALL_TIMEOUT_MS,
@@ -406,7 +410,7 @@ class SourceResolver @Inject constructor(
         val fastPathUsed = fastPathCache != null
         val cachedMode = cacheMatch?.mode
 
-        val modes = detailCandidates(currentMode, exclude)
+        val modes = detailCandidates(preferredMode, exclude)
         val total = modes.size
         val limit = maxConcurrency.coerceAtLeast(1)
 
@@ -590,14 +594,20 @@ class SourceResolver @Inject constructor(
     }
 
     /**
-     * 详情选源候选顺序（2.1.1 / 07）：健康源在前（当前源健康时排最前）→ 普通冷却 → 风控；
-     * **不剔除任何候选**（仍全试，只影响顺序与启动延迟）。
+     * 详情选源候选顺序（2.1.1 / 07 + 08）：
+     * - [preferredMode] 非 null（「默认播放源」指定了源）：该源放最前，再按健康度排；
+     * - [preferredMode] 为 null（自动）：**不带用户偏好**，候选从内置 [FALLBACK_ORDER] 起按健康度排；
+     * - 健康源在前 → 普通冷却 → 风控；**不剔除任何候选**（仍全试，只影响顺序与启动延迟）。
      */
-    private fun detailCandidates(currentMode: SourceMode, exclude: Set<SourceMode>): List<SourceMode> {
-        val modes = (listOf(currentMode) + FALLBACK_ORDER).distinct()
+    internal fun detailCandidates(
+        preferredMode: SourceMode?,
+        exclude: Set<SourceMode> = emptySet(),
+    ): List<SourceMode> {
+        val base = if (preferredMode != null) listOf(preferredMode) + FALLBACK_ORDER else FALLBACK_ORDER
+        val modes = base.distinct()
             .filter { it.selectable }
             .filterNot { it in exclude }
-        return SourceHealthOrder.order(modes, healthStore::health, current = currentMode)
+        return SourceHealthOrder.order(modes, healthStore::health, current = preferredMode)
     }
 
     /**

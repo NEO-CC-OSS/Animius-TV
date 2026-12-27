@@ -1,6 +1,7 @@
 package com.lanlinju.animius.presentation.screen.week
 
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -105,14 +105,14 @@ import com.lanlinju.animius.presentation.component.tvFocus
 import com.lanlinju.animius.presentation.theme.padding
 import com.lanlinju.animius.util.GITHUB_ADDRESS
 import com.lanlinju.animius.util.GITHUB_RELEASE_ADDRESS
+import com.lanlinju.animius.util.DefaultSourcePreference
 import com.lanlinju.animius.util.KEY_AUTO_ORIENTATION_ENABLED
 import com.lanlinju.animius.util.KEY_IS_AUTO_CHECK_UPDATE
-import com.lanlinju.animius.util.KEY_SOURCE_MODE
 import com.lanlinju.animius.util.KEY_USE_DOWNLOAD_DIRECTORY
 import com.lanlinju.animius.util.Resource
 import com.lanlinju.animius.util.SourceHolder
+import com.lanlinju.animius.util.SourceDomainSetting
 import com.lanlinju.animius.util.SOURCE_SUMMARY_UPDATED
-import com.lanlinju.animius.util.SourceHolder.DEFAULT_ANIME_SOURCE
 import com.lanlinju.animius.util.SourceMode
 import com.lanlinju.animius.util.TABS
 import com.lanlinju.animius.util.isAndroidTV
@@ -145,9 +145,7 @@ fun WeekScreen(
     val isUpdateAvailable by viewModel.isUpdateAvailable.collectAsState()
     val isUpdateCheckInProgress by viewModel.isUpdateCheckInProgress.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
-    var showSourceSwitchDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var showDomainChangeDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val isTv = isAndroidTV(context)
@@ -162,21 +160,19 @@ fun WeekScreen(
         Column {
             TopAppBar(
                 title = {
+                    // 2.1.1 / 08：正常态不再可点（原来点了会弹「切换动漫源」）；只有失败/空态才可点重试
+                    val canRetry =
+                        metadataInfo.origin == WeekDataOrigin.Unavailable ||
+                            metadataInfo.origin == WeekDataOrigin.Empty ||
+                            weekDataState is Resource.Error
                     Column(
-                        modifier = Modifier
-                            .tvFocus(shape = RoundedCornerShape(8.dp))
-                            .clickable {
-                                // 失败/空态时点标题直接重试；正常状态仍打开源切换
-                                val canRetry =
-                                    metadataInfo.origin == WeekDataOrigin.Unavailable ||
-                                        metadataInfo.origin == WeekDataOrigin.Empty ||
-                                        weekDataState is Resource.Error
-                                if (canRetry) {
-                                    viewModel.refresh()
-                                } else {
-                                    showSourceSwitchDialog = true
-                                }
-                            }
+                        modifier = if (canRetry) {
+                            Modifier
+                                .tvFocus(shape = RoundedCornerShape(8.dp))
+                                .clickable { viewModel.refresh() }
+                        } else {
+                            Modifier
+                        }
                     ) {
                         Text(
                             text = stringResource(id = R.string.lbl_schedule),
@@ -194,8 +190,6 @@ fun WeekScreen(
                 },
                 actions = {
                     AppBarAction(
-                        onSourceSwitch = { showSourceSwitchDialog = true },
-                        onDomainChange = { showDomainChangeDialog = true },
                         onCheckUpdate = { viewModel.checkVersionUpdate(context) },
                         onOpenGithub = { uriHandler.openUri(it) },
                         onDefaultSettingsClick = { showSettingsDialog = true },
@@ -281,16 +275,10 @@ fun WeekScreen(
             updateState = updateState,
             showVersionUpdateDialog = isUpdateAvailable,
             showLoadingIndicationDialog = isUpdateCheckInProgress,
-            showSourceSwitchDialog = showSourceSwitchDialog,
             showSettingsDialog = showSettingsDialog,
-            showDomainChangeDialog = showDomainChangeDialog,
-            onDismissSourceSwitchDialog = { showSourceSwitchDialog = false },
             onDismissSettingsDialog = { showSettingsDialog = false },
-            onDismissDomainChangeDialog = { showDomainChangeDialog = false },
             onDismissUpdateDialog = { viewModel.dismissVersionUpdateDialog() },
             onDismissLoadingIndicationDialog = { viewModel.dismissLoadingIndicationDialog() },
-            onRefresh = { viewModel.refresh() },
-            onSourceChanged = { viewModel.onSourceChanged() },
             onDownloadUpdate = { lifecycleOwner ->
                 viewModel.downloadVersionUpdate(context, lifecycleOwner)
             },
@@ -462,8 +450,6 @@ fun WeekItem(
 
 @Composable
 private fun AppBarAction(
-    onSourceSwitch: () -> Unit,
-    onDomainChange: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenGithub: (String) -> Unit,
     onDefaultSettingsClick: () -> Unit,
@@ -495,8 +481,6 @@ private fun AppBarAction(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissMenu = { menuExpanded = false },
-            onSourceSwitch = onSourceSwitch,
-            onDomainChange = onDomainChange,
             onCheckUpdate = onCheckUpdate,
             onOpenGithub = onOpenGithub,
             onDefaultSettingsClick = onDefaultSettingsClick,
@@ -545,11 +529,9 @@ private fun AppBarNavigation(
 }
 
 @Composable
-private fun DropdownMenu(
+internal fun DropdownMenu(
     expanded: Boolean,
     onDismissMenu: () -> Unit,
-    onSourceSwitch: () -> Unit,
-    onDomainChange: () -> Unit,
     onDefaultSettingsClick: () -> Unit,
     onNavigateToAppearance: () -> Unit,
     onNavigateToDanmakuSettings: () -> Unit,
@@ -557,17 +539,6 @@ private fun DropdownMenu(
     onOpenGithub: (String) -> Unit
 ) {
     val menuItems = listOf(
-        MenuItemData(
-            textId = R.string.switch_source,
-            icon = Icons.Rounded.Refresh,
-            iconRotation = 90f,
-            action = onSourceSwitch
-        ),
-        MenuItemData(
-            textId = R.string.modifier_domain,
-            iconPainter = painterResource(id = R.drawable.ic_domain),
-            action = onDomainChange
-        ),
         MenuItemData(
             textId = R.string.appearance_settings,
             icon = Icons.Outlined.Palette,
@@ -637,37 +608,17 @@ fun Dialogs(
     updateVersionName: () -> String,
     updateDescription: () -> String,
     updateState: UpdateState,
-    showSourceSwitchDialog: Boolean,
     showSettingsDialog: Boolean,
-    showDomainChangeDialog: Boolean,
     showVersionUpdateDialog: Boolean,
     showLoadingIndicationDialog: Boolean,
-    onDismissSourceSwitchDialog: () -> Unit,
     onDismissSettingsDialog: () -> Unit,
-    onDismissDomainChangeDialog: () -> Unit,
     onDismissUpdateDialog: () -> Unit,
     onDismissLoadingIndicationDialog: () -> Unit,
     onDownloadUpdate: (LifecycleOwner) -> Unit,
     onCancelDownload: () -> Unit,
-    onRefresh: () -> Unit,
-    onSourceChanged: () -> Unit,
 ) {
-    if (showSourceSwitchDialog) {
-        SourceSwitchDialog(
-            onDismissRequest = onDismissSourceSwitchDialog,
-            onRefresh = onSourceChanged
-        )
-    }
     if (showSettingsDialog) {
         SettingsDialog(onDismissRequest = onDismissSettingsDialog)
-    }
-    if (showDomainChangeDialog) {
-        DomainChangeDialog { isRefresh ->
-            onDismissDomainChangeDialog()
-            if (isRefresh) {
-                onSourceChanged()
-            }
-        }
     }
     // 下载阶段（updateState 非 Idle）也要保持对话框显示，直到完成或用户关闭
     if (showVersionUpdateDialog || updateState !is UpdateState.Idle) {
@@ -863,155 +814,131 @@ private fun LoadingIndicationDialog(
     )
 }
 
+/** 「默认设置」内部页面（2.1.1 / 08）：根 / 默认播放源 / 动漫源域名 */
+private enum class SettingsPage { Root, PlaybackSource, SourceDomain }
+
+/**
+ * 「默认设置」对话框（2.1.1 / 08）。
+ *
+ * 新增两行入口（都是**单一焦点目标**：`tvFocus` + `clickable`，没有 Button 外套 focusable）：
+ * - 「默认播放源」→ 子页选 自动（推荐）/ 指定源（Lz/Bf/Md/Silisili）；只影响详情选源排序，
+ *   不改变首页/周表/搜索内容（那些来自元数据）；
+ * - 「动漫源域名」→ 子页先选源再改域名（按所选源的 `KEY_SOURCE_DOMAIN` 读写，不依赖已移除的切源入口）。
+ *
+ * 子页在同一个 Dialog 内换内容（不叠第二个窗口）；子页里按返回键先回到根页。
+ */
 @Composable
-private fun SourceSwitchDialog(
-    onDismissRequest: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    var currentSourceMode by rememberPreference(KEY_SOURCE_MODE, DEFAULT_ANIME_SOURCE)
-
-    // 老用户偏好里可能是已停用的源（Skr/Girigiri/Gugufan/Jzacg）：回落到默认源，
-    // 并只列出仍可选的源（2026-10-22 tv.9 切片 1）
-    val initialMode = if (currentSourceMode.selectable) currentSourceMode else DEFAULT_ANIME_SOURCE
-    val radioOptions = SourceMode.entries.filter { it.selectable }
-    val (selectedOption, onOptionSelected) = remember { mutableStateOf(initialMode) }
-
-    AlertDialog(
-        onDismissRequest = onDismissRequest,
-        title = {
-            Text(text = stringResource(id = R.string.switch_source))
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .selectableGroup()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall)
-            ) {
-                // TODO: 提取为组件
-                radioOptions.forEachIndexed { index, mode ->
-                    val topCorner = if (index == 0) 24.dp else 4.dp
-                    val bottomCorner = if (index == radioOptions.lastIndex) 24.dp else 4.dp
-
-                    Row(
-                        Modifier
-                            .tvFocus(shape = RoundedCornerShape(8.dp))
-                            .fillMaxWidth()
-                            .height(72.dp)
-                            .clip(
-                                RoundedCornerShape(
-                                    topStart = topCorner,
-                                    topEnd = topCorner,
-                                    bottomStart = bottomCorner,
-                                    bottomEnd = bottomCorner
-                                )
-                            )
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .selectable(
-                                selected = (mode == selectedOption),
-                                onClick = { onOptionSelected(mode) },
-                                role = Role.RadioButton
-                            )
-                            .padding(start = dimensionResource(id = R.dimen.large_padding)),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = (mode == selectedOption),
-                            onClick = null
-                        )
-                        Column(
-                            modifier = Modifier.padding(start = dimensionResource(id = R.dimen.medium_padding))
-                        ) {
-                            Text(
-                                text = mode.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            Text(
-                                text = mode.summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "源信息更新于 $SOURCE_SUMMARY_UPDATED",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                modifier = Modifier.tvFocus(shape = CircleShape),
-                onClick = {
-                    currentSourceMode = selectedOption      // 保存默认源到偏好设置
-                    SourceHolder.switchSource(selectedOption) // 切换数据源
-                    onDismissRequest()                      // 关闭Dialog
-                    onRefresh()                             // Week页面重新获取数据
-                }
-            ) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                modifier = Modifier.tvFocus(shape = CircleShape),
-                onClick = onDismissRequest
-            ) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-private fun SettingsDialog(
+internal fun SettingsDialog(
     onDismissRequest: () -> Unit,
 ) {
     var isAutoOrientation by rememberPreference(KEY_AUTO_ORIENTATION_ENABLED, true)
     var isAutoCheckUpdate by rememberPreference(KEY_IS_AUTO_CHECK_UPDATE, true)
     var isDownloadDirEnabled by rememberPreference(KEY_USE_DOWNLOAD_DIRECTORY, false)
+    var page by remember { mutableStateOf(SettingsPage.Root) }
+    var playbackMode by remember { mutableStateOf(DefaultSourcePreference.specified()) }
+
+    if (page != SettingsPage.Root) {
+        BackHandler { page = SettingsPage.Root }
+    }
 
     Dialog(onDismissRequest = onDismissRequest) {
         Card(
             shape = MaterialTheme.shapes.extraLarge
         ) {
-            Column(modifier = Modifier.padding(MaterialTheme.padding.large)) {
-                Text(
-                    text = stringResource(id = R.string.default_settings),
-                    style = MaterialTheme.typography.titleLarge
-                )
+            Column(
+                modifier = Modifier
+                    .padding(MaterialTheme.padding.large)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                when (page) {
+                    SettingsPage.Root -> {
+                        Text(
+                            text = stringResource(id = R.string.default_settings),
+                            style = MaterialTheme.typography.titleLarge
+                        )
 
-                SettingsItem(
-                    text = stringResource(id = R.string.enable_auto_rotate_orientation),
-                    checked = isAutoOrientation,
-                    onCheckedChange = { isAutoOrientation = it }
-                )
+                        SettingsItem(
+                            text = stringResource(id = R.string.enable_auto_rotate_orientation),
+                            checked = isAutoOrientation,
+                            onCheckedChange = { isAutoOrientation = it }
+                        )
 
-                SettingsItem(
-                    text = stringResource(id = R.string.auto_check_update),
-                    checked = isAutoCheckUpdate,
-                    onCheckedChange = { isAutoCheckUpdate = it }
-                )
+                        SettingsItem(
+                            text = stringResource(id = R.string.auto_check_update),
+                            checked = isAutoCheckUpdate,
+                            onCheckedChange = { isAutoCheckUpdate = it }
+                        )
 
-                SettingsItem(
-                    text = stringResource(R.string.use_download_directory),
-                    checked = isDownloadDirEnabled,
-                    onCheckedChange = { isDownloadDirEnabled = it }
-                )
+                        SettingsItem(
+                            text = stringResource(R.string.use_download_directory),
+                            checked = isDownloadDirEnabled,
+                            onCheckedChange = { isDownloadDirEnabled = it }
+                        )
 
-                TextButton(
-                    modifier = Modifier
-                        .tvFocus(shape = CircleShape)
-                        .align(Alignment.End),
-                    onClick = onDismissRequest
-                ) {
-                    Text(stringResource(R.string.close))
+                        SettingsEntry(
+                            text = stringResource(id = R.string.default_playback_source),
+                            value = playbackMode?.name
+                                ?: stringResource(id = R.string.playback_source_auto),
+                            onClick = { page = SettingsPage.PlaybackSource },
+                        )
+
+                        SettingsEntry(
+                            text = stringResource(id = R.string.anime_source_domain),
+                            value = stringResource(id = R.string.change),
+                            onClick = { page = SettingsPage.SourceDomain },
+                        )
+
+                        TextButton(
+                            modifier = Modifier
+                                .tvFocus(shape = CircleShape)
+                                .align(Alignment.End),
+                            onClick = onDismissRequest
+                        ) {
+                            Text(stringResource(R.string.close))
+                        }
+                    }
+
+                    SettingsPage.PlaybackSource -> PlaybackSourcePage(
+                        selected = playbackMode,
+                        onSelected = { playbackMode = it },
+                        onBack = { page = SettingsPage.Root },
+                    )
+
+                    SettingsPage.SourceDomain -> SourceDomainPage(
+                        onBack = { page = SettingsPage.Root },
+                    )
                 }
             }
         }
+    }
+}
+
+/** 「默认设置」里的一行入口：左边名字、右边当前值，整行一个焦点目标 */
+@Composable
+private fun SettingsEntry(
+    text: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(dimensionResource(id = R.dimen.radio_button_height))
+            .tvFocus(shape = RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = dimensionResource(id = R.dimen.small_padding)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1041,85 +968,218 @@ private fun SettingsItem(
     }
 }
 
+/**
+ * 「默认播放源」子页：自动（推荐）/ 指定源。
+ *
+ * 文案要让人明白「指定源只是播放时优先尝试它，其他源仍会试；不影响首页/周表/搜索内容」。
+ */
 @Composable
-private fun DomainChangeDialog(
-    onDismissRequest: (Boolean) -> Unit = { s -> },
+private fun PlaybackSourcePage(
+    selected: SourceMode?,
+    onSelected: (SourceMode?) -> Unit,
+    onBack: () -> Unit,
 ) {
-    var currentDomain by rememberPreference(
-        SourceHolder.currentSource.KEY_SOURCE_DOMAIN,
-        SourceHolder.currentSource.DEFAULT_DOMAIN
+    Text(
+        text = stringResource(id = R.string.default_playback_source),
+        style = MaterialTheme.typography.titleLarge
     )
-    var text by remember { mutableStateOf("") }
+    Text(
+        text = stringResource(id = R.string.default_playback_source_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
 
-    AlertDialog(
-        onDismissRequest = { onDismissRequest(false) },
-        icon = {
-            Icon(painterResource(id = R.drawable.ic_domain), contentDescription = null)
-        },
-        title = {
-            Text(text = stringResource(id = R.string.modifier_domain))
-        },
-        text = {
-            Column {
+    val options: List<SourceMode?> = remember {
+        listOf<SourceMode?>(null) + SourceMode.entries.filter { it.selectable }
+    }
 
-                val focusRequester = remember { FocusRequester() }
-                val clipboardManager = LocalClipboardManager.current
-
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = {
-                        text = it
-                    },
-                    placeholder = {
-                        Text(
-                            text = stringResource(
-                                id = R.string.default_domain,
-                                SourceHolder.currentSource.DEFAULT_DOMAIN
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.outline,
-                            maxLines = 1
-                        )
-                    },
-                    label = {
-                        Text(text = stringResource(id = R.string.anime_source_domain))
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            text = clipboardManager.getText()?.text.orEmpty()
-                        }) {
-                            Icon(
-                                painterResource(id = R.drawable.ic_content_paste),
-                                contentDescription = stringResource(id = R.string.paste)
-                            )
-                        }
-                    },
-                    modifier = Modifier.focusRequester(focusRequester)
+    Column(modifier = Modifier.selectableGroup()) {
+        options.forEach { mode ->
+            val isSelected = mode == selected
+            Row(
+                Modifier
+                    .tvFocus(shape = RoundedCornerShape(8.dp))
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .selectable(
+                        selected = isSelected,
+                        onClick = { onSelected(mode) },
+                        role = Role.RadioButton
+                    )
+                    .padding(start = dimensionResource(id = R.dimen.large_padding)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = isSelected,
+                    onClick = null
                 )
-
-                LaunchedEffect(Unit) {
-                    focusRequester.requestFocus()
+                Column(
+                    modifier = Modifier.padding(start = dimensionResource(id = R.dimen.medium_padding))
+                ) {
+                    Text(
+                        text = mode?.name ?: stringResource(id = R.string.playback_source_auto),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = mode?.summary
+                            ?: stringResource(id = R.string.playback_source_auto_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            }
-
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (text.isNotEmpty()) {
-                    currentDomain = text
-                    SourceHolder.currentSource.baseUrl = currentDomain
-                    onDismissRequest(true)
-                } else {
-                    onDismissRequest(false)
-                }
-            }) {
-                Text(text = stringResource(id = R.string.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onDismissRequest(false) }) {
-                Text(text = stringResource(id = R.string.cancel))
             }
         }
+    }
+
+    Text(
+        text = stringResource(id = R.string.source_summary_updated, SOURCE_SUMMARY_UPDATED),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
     )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        horizontalArrangement = Arrangement.End
+    ) {
+        TextButton(
+            modifier = Modifier.tvFocus(shape = CircleShape),
+            onClick = onBack
+        ) {
+            Text(stringResource(R.string.back))
+        }
+        TextButton(
+            modifier = Modifier.tvFocus(shape = CircleShape),
+            onClick = {
+                DefaultSourcePreference.set(selected) // 立即生效：详情选源每次都直读偏好
+                onBack()
+            }
+        ) {
+            Text(stringResource(R.string.confirm))
+        }
+    }
+}
+
+/**
+ * 「动漫源域名」子页（2.1.1 / 08）：先选源，再改该源的域名。
+ *
+ * 按所选源的 `KEY_SOURCE_DOMAIN` 读写、placeholder 用所选源的 `DEFAULT_DOMAIN`；
+ * 保存时同步更新该源实例的 `baseUrl`（Silisili 只在初始化读一次，必须同步，否则要重启才生效）；
+ * 留空保存 = 恢复默认域名。
+ */
+@Composable
+private fun SourceDomainPage(
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val selectableModes = remember { SourceMode.entries.filter { it.selectable } }
+    var selected by remember {
+        mutableStateOf(
+            SourceHolder.currentSourceMode.takeIf { it.selectable } ?: selectableModes.first()
+        )
+    }
+    val source = remember(selected) { SourceHolder.getSource(selected) }
+    var text by remember(selected) { mutableStateOf(SourceDomainSetting.current(context, source)) }
+    val focusRequester = remember { FocusRequester() }
+    val clipboardManager = LocalClipboardManager.current
+
+    Text(
+        text = stringResource(id = R.string.anime_source_domain),
+        style = MaterialTheme.typography.titleLarge
+    )
+    Text(
+        text = stringResource(id = R.string.anime_source_domain_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
+
+    Column(modifier = Modifier.selectableGroup()) {
+        selectableModes.forEach { mode ->
+            val isSelected = mode == selected
+            Row(
+                Modifier
+                    .tvFocus(shape = RoundedCornerShape(8.dp))
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .selectable(
+                        selected = isSelected,
+                        onClick = { selected = mode },
+                        role = Role.RadioButton
+                    )
+                    .padding(start = dimensionResource(id = R.dimen.large_padding)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = isSelected,
+                    onClick = null
+                )
+                Text(
+                    text = mode.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(start = dimensionResource(id = R.dimen.medium_padding)),
+                )
+            }
+        }
+    }
+
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = {
+            Text(text = stringResource(id = R.string.anime_source_domain))
+        },
+        placeholder = {
+            Text(
+                text = stringResource(id = R.string.default_domain, source.DEFAULT_DOMAIN),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1
+            )
+        },
+        trailingIcon = {
+            IconButton(onClick = {
+                text = clipboardManager.getText()?.text.orEmpty()
+            }) {
+                Icon(
+                    painterResource(id = R.drawable.ic_content_paste),
+                    contentDescription = stringResource(id = R.string.paste)
+                )
+            }
+        },
+        singleLine = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+    )
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        horizontalArrangement = Arrangement.End
+    ) {
+        TextButton(
+            modifier = Modifier.tvFocus(shape = CircleShape),
+            onClick = onBack
+        ) {
+            Text(stringResource(R.string.cancel))
+        }
+        TextButton(
+            modifier = Modifier.tvFocus(shape = CircleShape),
+            onClick = {
+                SourceDomainSetting.save(context, source, text) // 写偏好 + 同步实例 baseUrl
+                onBack()
+            }
+        ) {
+            Text(stringResource(R.string.confirm))
+        }
+    }
 }
