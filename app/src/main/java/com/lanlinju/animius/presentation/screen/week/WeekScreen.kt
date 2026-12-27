@@ -899,8 +899,11 @@ internal fun SettingsDialog(
                     }
 
                     SettingsPage.PlaybackSource -> PlaybackSourcePage(
-                        selected = playbackMode,
-                        onSelected = { playbackMode = it },
+                        initial = playbackMode,
+                        onConfirm = {
+                            playbackMode = it
+                            page = SettingsPage.Root
+                        },
                         onBack = { page = SettingsPage.Root },
                     )
 
@@ -975,10 +978,14 @@ private fun SettingsItem(
  */
 @Composable
 private fun PlaybackSourcePage(
-    selected: SourceMode?,
-    onSelected: (SourceMode?) -> Unit,
+    initial: SourceMode?,
+    onConfirm: (SourceMode?) -> Unit,
     onBack: () -> Unit,
 ) {
+    // 选择只放子页局部 state：点「返回」直接丢弃，不改根页显示的值、也不写偏好；
+    // 只有「确认」才写偏好并回根页（2.1.1 / 08 QA 条件项：返回后根页曾显示未保存的值）。
+    var selected by remember { mutableStateOf(initial) }
+
     Text(
         text = stringResource(id = R.string.default_playback_source),
         style = MaterialTheme.typography.titleLarge
@@ -1004,7 +1011,7 @@ private fun PlaybackSourcePage(
                     .height(72.dp)
                     .selectable(
                         selected = isSelected,
-                        onClick = { onSelected(mode) },
+                        onClick = { selected = mode },
                         role = Role.RadioButton
                     )
                     .padding(start = dimensionResource(id = R.dimen.large_padding)),
@@ -1055,7 +1062,7 @@ private fun PlaybackSourcePage(
             modifier = Modifier.tvFocus(shape = CircleShape),
             onClick = {
                 DefaultSourcePreference.set(selected) // 立即生效：详情选源每次都直读偏好
-                onBack()
+                onConfirm(selected)
             }
         ) {
             Text(stringResource(R.string.confirm))
@@ -1076,9 +1083,11 @@ private fun SourceDomainPage(
 ) {
     val context = LocalContext.current
     val selectableModes = remember { SourceMode.entries.filter { it.selectable } }
+    // 初始选中：优先「默认播放源」指定的源（指定 Bf 后进域名页就是 Bf），否则沿用旧当前源
     var selected by remember {
         mutableStateOf(
-            SourceHolder.currentSourceMode.takeIf { it.selectable } ?: selectableModes.first()
+            (DefaultSourcePreference.specified() ?: SourceHolder.currentSourceMode)
+                .takeIf { it.selectable } ?: selectableModes.first()
         )
     }
     val source = remember(selected) { SourceHolder.getSource(selected) }

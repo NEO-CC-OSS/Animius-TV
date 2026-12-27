@@ -56,7 +56,11 @@ object SourceHolder {
     }
 
     /**
-     *切换数据源
+     * 切换数据源。
+     *
+     * 2.1.1 / 08 起**没有 UI 调用方**（「切换动漫源」入口已移除，「默认播放源」走独立偏好
+     * [DefaultSourcePreference]，不改这里）：仅保留给内部生命周期（[AnimeSource.onExit]/[AnimeSource.onEnter]，
+     * 如 Agedm 的 onExit 清 WebView）与将来的需要，别删。
      */
     fun switchSource(mode: SourceMode) {
         if (!mode.selectable) return

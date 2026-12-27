@@ -16,8 +16,19 @@ import com.lanlinju.animius.data.remote.parse.AnimeSource
  */
 object SourceDomainSetting {
 
-    /** 纯函数：要写入的域名；空白 → null（恢复默认） */
-    fun normalize(input: String): String? = input.trim().ifBlank { null }
+    /**
+     * 纯函数：要写入的域名；空白 → null（恢复默认）。
+     *
+     * 去掉首尾空白与**末尾斜杠**（Silisili 等源用 `"$baseUrl/..."` 拼接，带尾斜杠会拼出 `//`）；
+     * 只写了 scheme（如 `https://`）视为无效 → null。
+     */
+    fun normalize(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        val domain = trimmed.trimEnd('/')
+        if (domain.isBlank() || domain.endsWith(":")) return null
+        return domain
+    }
 
     /** 该源当前保存的自定义域名；没设过返回空串 */
     fun current(context: Context, source: AnimeSource): String =
