@@ -12,9 +12,14 @@ interface RoomRepository {
 
     suspend fun addOrRemoveFavourite(favourite: Favourite)
 
-    suspend fun checkFavourite(detailUrl: String): Flow<Boolean>
+    /** 按规范身份（源 + 番剧编号）查是否已收藏；detailUrl 不参与判定 */
+    suspend fun checkFavourite(canonicalKey: String): Flow<Boolean>
 
-    suspend fun removeFavourite(detailUrl: String)
+    /** 按规范身份删除收藏 */
+    suspend fun removeFavourite(canonicalKey: String)
+
+    /** 顺延成功后回写收藏记录里保存的可用地址（不改变身份；无此收藏时无操作） */
+    suspend fun updateFavouriteDetailUrl(canonicalKey: String, detailUrl: String)
 
     suspend fun addHistory(history: History)
 

@@ -3,9 +3,13 @@ package com.lanlinju.animius.parse
 import com.lanlinju.animius.data.remote.parse.CmsDomainException
 import com.lanlinju.animius.data.remote.parse.CmsDomainFailover
 import com.lanlinju.animius.data.remote.parse.CmsDomainPolicy
+import com.lanlinju.animius.data.remote.parse.CmsResponseValidator
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,35 +18,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 采集源域名顺延（2026-10-23 任务 B）。
+ * 采集源域名顺延（2.1.1 / 06 改造）。
  *
  * 覆盖：
- * - 任何失败（连接超时 / 连接重置 / DNS 失败 / 非 JSON 挑战页 / 读超时）都换下一个候选；
- * - 总耗时由上层 10 s 预算封顶，连接阶段超时在 CmsSource 收紧到 3 s；
- * - 最多顺延 2 个候选；
- * - 首批全挂后给一次「二次机会」（远程清单），额外候选仍受限；
- * - 全失败抛 [CmsDomainException]，消息带「已尝试哪些域名」，第一句是用户能看懂的文案。
+ * - 任何失败（连接超时 / 连接重置 / DNS 失败 / 非 JSON / 结构不符 / 读超时）都换下一个候选；
+ * - 同一请求内**所有候选**都有机会（不再因 3 次上限漏掉内置域名）；
+ * - 首选先发、其余候选稍后并发接上，首选成功时不再发其他请求；
+ * - 首批全挂后给一次「二次机会」（远程清单）；
+ * - 全失败抛 [CmsDomainException]，消息带「已尝试哪些域名」；
+ * - 搜索空 list 合法、详情空 list 视为该域名失败；
+ * - 并发请求各自返回自己的实际成功域名，不串域名。
  */
 class CmsDomainFailoverTest {
 
     private val okBody = """{"code":1,"list":[]}"""
 
-    private fun failover() = CmsDomainFailover(modeTag = "Lz", log = {})
+    private fun failover(staggerMs: Long = 0L) =
+        CmsDomainFailover(modeTag = "Lz", log = {}, secondaryStaggerMs = staggerMs)
 
     @Test
     fun `fast failure falls back to next candidate`() = runBlocking {
         val calls = mutableListOf<String>()
         val outcome = failover().fetch(
-            domains = listOf("https://a.com", "https://b.com", "https://c.com"),
+            domains = listOf("https://a.com", "https://b.com"),
             fetch = { domain ->
-                calls += domain
+                synchronized(calls) { calls += domain }
                 if (domain == "https://a.com") throw IOException("Connection reset")
                 okBody
             },
         )
         assertEquals("https://b.com", outcome.domain)
-        assertEquals(listOf("https://a.com", "https://b.com"), calls)
-        assertEquals(listOf("https://a.com", "https://b.com"), outcome.tried)
+        assertTrue(calls.containsAll(listOf("https://a.com", "https://b.com")))
         assertEquals(okBody, outcome.body)
     }
 
@@ -59,57 +65,89 @@ class CmsDomainFailoverTest {
     }
 
     @Test
-    fun `non json challenge page counts as fast failure and falls back`() = runBlocking {
-        val calls = mutableListOf<String>()
+    fun `non json challenge page counts as failure and falls back`() = runBlocking {
         val outcome = failover().fetch(
             domains = listOf("https://a.com", "https://b.com"),
             fetch = { domain ->
-                calls += domain
                 if (domain == "https://a.com") "<html>challenge</html>" else okBody
             },
         )
         assertEquals("https://b.com", outcome.domain)
-        assertEquals(2, calls.size)
     }
 
     @Test
     fun `timeout falls back to next candidate`() = runBlocking {
-        val calls = mutableListOf<String>()
         val outcome = failover().fetch(
             domains = listOf("https://a.com", "https://b.com"),
             fetch = { domain ->
-                calls += domain
                 if (domain == "https://a.com") throw SocketTimeoutException("connect timed out")
                 okBody
             },
         )
-        // 不同设备可连通的域名不同：A 域名超时也必须试 B（2026-12-13 起）
+        // 不同设备可连通的域名不同：A 域名超时也必须试 B
         assertEquals("https://b.com", outcome.domain)
-        assertEquals(listOf("https://a.com", "https://b.com"), calls)
     }
 
     @Test
-    fun `fallback stops after two candidates`() {
+    fun `all candidates are tried and the last builtin still gets a chance`() = runBlocking {
+        val builtIn = listOf(
+            "https://hhzyapi.com",
+            "https://api.guangsuapi.com",
+            "https://cj.lziapi.com",
+        )
+        val user = "https://mine.example.com"
+        // 自定义域名 + 内置 3 个：前三个失败，第 4 个仍会被尝试并成功（旧实现 3 次上限会漏掉）
+        val candidates = CmsDomainPolicy.firstRoundCandidates(
+            current = user,
+            userDomain = user,
+            builtIn = builtIn,
+        )
+        assertEquals(listOf(user) + builtIn, candidates)
         val calls = mutableListOf<String>()
-        val error = assertThrows(CmsDomainException::class.java) {
-            runBlocking {
-                failover().fetch(
-                    domains = listOf(
-                        "https://a.com",
-                        "https://b.com",
-                        "https://c.com",
-                        "https://d.com",
-                    ),
-                    fetch = { domain ->
-                        calls += domain
-                        throw IOException("Connection reset")
-                    },
-                )
-            }
-        }
-        // 首个 + 最多 2 个顺延候选
-        assertEquals(listOf("https://a.com", "https://b.com", "https://c.com"), calls)
-        assertFalse(error.message!!.contains("d.com"))
+        val outcome = failover().fetch(
+            domains = candidates,
+            fetch = { domain ->
+                synchronized(calls) { calls += domain }
+                if (domain == "https://cj.lziapi.com") okBody else throw IOException("reset")
+            },
+        )
+        assertEquals("https://cj.lziapi.com", outcome.domain)
+        assertTrue(calls.containsAll(candidates))
+        assertTrue(outcome.tried.containsAll(candidates))
+    }
+
+    @Test
+    fun `preferred candidate succeeds without firing the rest`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val outcome = failover(staggerMs = 100L).fetch(
+            domains = listOf("https://a.com", "https://b.com", "https://c.com"),
+            fetch = { domain ->
+                synchronized(calls) { calls += domain }
+                okBody
+            },
+        )
+        assertEquals("https://a.com", outcome.domain)
+        assertEquals(listOf("https://a.com"), calls)
+    }
+
+    @Test
+    fun `a flaky preferred domain falls back now and is not permanently pinned`() = runBlocking {
+        // 第一次：A 挂、B 可用
+        val first = failover().fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                if (domain == "https://a.com") throw IOException("flaky") else okBody
+            },
+        )
+        assertEquals("https://b.com", first.domain)
+        // 第二次（A 恢复）：候选仍包含 A，A 能重新成为本次成功域名
+        val second = failover().fetch(
+            domains = listOf("https://b.com", "https://a.com"),
+            fetch = { domain ->
+                if (domain == "https://b.com") throw IOException("down now") else okBody
+            },
+        )
+        assertEquals("https://a.com", second.domain)
     }
 
     @Test
@@ -122,35 +160,18 @@ class CmsDomainFailoverTest {
             },
             onExhausted = { tried ->
                 exhausted++
-                assertEquals(setOf("https://a.com", "https://b.com", "https://c.com"), tried)
+                assertEquals(
+                    setOf("https://a.com", "https://b.com", "https://c.com"),
+                    tried,
+                )
                 listOf("https://remote.com")
             },
         )
         assertEquals("https://remote.com", outcome.domain)
         assertEquals(1, exhausted)
-        assertEquals(4, outcome.tried.size)
-    }
-
-    @Test
-    fun `cached domain is used on the second chance`() = runBlocking {
-        // 场景：内置两个域名全挂，清单缓存里有一个新域名（CmsSource.remoteDomains 的行为）
-        val builtIn = listOf("https://bfzyapi.com", "https://app.bfzyapi.com")
-        val cached = listOf("https://new.bfzyapi.com")
-        val outcome = failover().fetch(
-            domains = builtIn,
-            fetch = { domain ->
-                if (domain in cached) okBody else throw IOException("Connection reset")
-            },
-            onExhausted = { tried ->
-                if (!CmsDomainPolicy.shouldPullRemote(tried, builtIn)) {
-                    emptyList()
-                } else {
-                    cached.filterNot { it in tried }
-                }
-            },
-        )
-        assertEquals("https://new.bfzyapi.com", outcome.domain)
-        assertEquals(3, outcome.tried.size)
+        assertTrue(outcome.tried.containsAll(
+            listOf("https://a.com", "https://b.com", "https://c.com", "https://remote.com")
+        ))
     }
 
     @Test
@@ -171,7 +192,7 @@ class CmsDomainFailoverTest {
     @Test
     fun `on exhausted is not called when first candidate works`() = runBlocking {
         var exhausted = 0
-        val outcome = failover().fetch(
+        val outcome = failover(staggerMs = 100L).fetch(
             domains = listOf("https://a.com"),
             fetch = { okBody },
             onExhausted = {
@@ -197,5 +218,117 @@ class CmsDomainFailoverTest {
         assertTrue(message.startsWith("播放源域名可能已失效，可在设置里修改域名"))
         assertTrue(message.contains("cj.lziapi.com"))
         assertTrue(message.contains("backup.example.com"))
+    }
+
+    @Test
+    fun `search empty list is accepted as valid no match`() = runBlocking {
+        val outcome = failover().fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                if (domain == "https://a.com") """{"list":[]}""" else throw IOException("reset")
+            },
+            accept = CmsResponseValidator::isSearchResponse,
+        )
+        assertEquals("https://a.com", outcome.domain)
+        assertEquals("""{"list":[]}""", outcome.body)
+    }
+
+    @Test
+    fun `detail empty list is treated as domain failure and next candidate is tried`() = runBlocking {
+        val outcome = failover().fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                if (domain == "https://a.com") {
+                    """{"list":[]}"""
+                } else {
+                    """{"list":[{"vod_id":1,"vod_name":"战车椅子"}]}"""
+                }
+            },
+            accept = CmsResponseValidator::isDetailResponse,
+        )
+        assertEquals("https://b.com", outcome.domain)
+        assertTrue(outcome.body.contains("战车椅子"))
+    }
+
+    @Test
+    fun `concurrent requests keep their own successful domain`() = runBlocking {
+        val shared = failover()
+        coroutineScope {
+            val search = async {
+                shared.fetch(
+                    domains = listOf("https://a.com", "https://b.com"),
+                    fetch = { domain ->
+                        delay(10)
+                        if (domain == "https://a.com") {
+                            """{"list":[{"vod_id":1,"vod_name":"A结果"}]}"""
+                        } else {
+                            throw IOException("search path: b down")
+                        }
+                    },
+                    accept = CmsResponseValidator::isSearchResponse,
+                )
+            }
+            val detail = async {
+                shared.fetch(
+                    domains = listOf("https://a.com", "https://b.com"),
+                    fetch = { domain ->
+                        delay(10)
+                        if (domain == "https://b.com") {
+                            """{"list":[{"vod_id":1,"vod_name":"B详情"}]}"""
+                        } else {
+                            throw IOException("detail path: a down")
+                        }
+                    },
+                    accept = CmsResponseValidator::isDetailResponse,
+                )
+            }
+            val searchOutcome = search.await()
+            val detailOutcome = detail.await()
+            assertEquals("https://a.com", searchOutcome.domain)
+            assertTrue(searchOutcome.body.contains("A结果"))
+            assertEquals("https://b.com", detailOutcome.domain)
+            assertTrue(detailOutcome.body.contains("B详情"))
+        }
+    }
+
+    @Test
+    fun `onTry records candidates actually started`() = runBlocking {
+        val tried = mutableListOf<String>()
+        val outcome = failover().fetch(
+            domains = listOf("https://a.com", "https://b.com"),
+            fetch = { domain ->
+                if (domain == "https://a.com") throw IOException("reset") else okBody
+            },
+            onTry = { domain -> synchronized(tried) { tried += domain } },
+        )
+        assertEquals("https://b.com", outcome.domain)
+        assertTrue(tried.containsAll(listOf("https://a.com", "https://b.com")))
+    }
+
+    @Test
+    fun `fallback candidates limit only applies to remote second chance`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val f = CmsDomainFailover(
+            modeTag = "Lz",
+            maxFallbackCandidates = 1,
+            log = {},
+            secondaryStaggerMs = 0L,
+        )
+        assertThrows(CmsDomainException::class.java) {
+            runBlocking {
+                f.fetch(
+                    domains = listOf("https://a.com", "https://b.com", "https://c.com"),
+                    fetch = { domain ->
+                        synchronized(calls) { calls += domain }
+                        throw IOException("reset")
+                    },
+                    onExhausted = { listOf("https://r1.com", "https://r2.com") },
+                )
+            }
+        }
+        // 首轮 3 个全部尝试；二次机会受 maxFallbackCandidates 限制只试 1 个
+        assertTrue(calls.containsAll(listOf("https://a.com", "https://b.com", "https://c.com")))
+        assertTrue(calls.contains("https://r1.com"))
+        assertFalse(calls.contains("https://r2.com"))
     }
 }

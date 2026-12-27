@@ -6,11 +6,18 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.lanlinju.animius.domain.model.Favourite
 import com.lanlinju.animius.util.FAVOURITE_TABLE
+import com.lanlinju.animius.util.FavouriteIdentity
 import com.lanlinju.animius.util.SourceMode
 
+/**
+ * 收藏记录。
+ *
+ * `canonical_key` 是收藏的规范身份（源 + 番剧编号），判重 / 心形 / 删除都按它；
+ * `detail_url` 只当「上次可用地址 / 展示链接」，不参与身份判定（2.1.1 / 06）。
+ */
 @Entity(
     tableName = FAVOURITE_TABLE,
-    indices = [Index("detail_url", unique = true)]
+    indices = [Index("canonical_key", unique = true)]
 )
 data class FavouriteEntity(
     @PrimaryKey(autoGenerate = true)
@@ -19,14 +26,17 @@ data class FavouriteEntity(
     @ColumnInfo(name = "detail_url") val detailUrl: String,
     @ColumnInfo(name = "img_url") val imgUrl: String,
     @ColumnInfo(name = "source") val source: String, /* SourceMode  用于确定域名 */
-    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "canonical_key") val canonicalKey: String =
+        runCatching { FavouriteIdentity.canonicalKey(SourceMode.valueOf(source), detailUrl) }.getOrDefault("")
 ) {
     fun toFavourite(): Favourite {
         return Favourite(
             title = title,
             detailUrl = detailUrl,
             imgUrl = imgUrl,
-            sourceMode = SourceMode.valueOf(source)
+            sourceMode = SourceMode.valueOf(source),
+            canonicalKey = canonicalKey,
         )
     }
 }

@@ -39,6 +39,7 @@ import com.lanlinju.animius.presentation.component.LoadingIndicator
 import com.lanlinju.animius.presentation.component.MediaSmall
 import com.lanlinju.animius.presentation.component.SourceBadge
 import com.lanlinju.animius.presentation.component.StateHandler
+import com.lanlinju.animius.util.FavouriteIdentity
 import com.lanlinju.animius.util.SourceMode
 import com.lanlinju.animius.util.isWideScreen
 
@@ -97,8 +98,13 @@ fun FavouriteScreen(
                                     image = anime.imgUrl,
                                     label = anime.title,
                                     onClick = {
+                                        // 用「源 + 番剧编号」直接构造规范请求地址，不依赖收藏里存的旧域名
                                         onNavigateToAnimeDetail(
-                                            anime.detailUrl,
+                                            FavouriteIdentity.requestTarget(
+                                                mode = anime.sourceMode,
+                                                canonicalKey = anime.canonicalKey,
+                                                storedDetailUrl = anime.detailUrl,
+                                            ),
                                             anime.sourceMode
                                         )
                                     },
@@ -127,7 +133,7 @@ fun FavouriteScreen(
                                     },
                                     onClick = {
                                         expanded = false
-                                        favouriteViewModel.removeFavourite(anime.detailUrl)
+                                        favouriteViewModel.removeFavourite(anime.canonicalKey)
                                     }
                                 )
                             }

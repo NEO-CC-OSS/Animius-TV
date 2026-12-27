@@ -17,4 +17,6 @@ data class AnimeDetail(
     val imgFallback: String = "",
     /* 元数据轻包（schema 2）：加载中的模糊占位图（data URI）；源站详情为空 */
     val imgLqip: String = "",
+    /* 本次详情请求实际成功的完整地址（含实际可用域名）；源未回写时为空 */
+    val resolvedUrl: String = "",
 )

@@ -277,6 +277,7 @@ fun AnimeDetailScreen(
 
                     TopAppBar(
                         detailUrl = viewModel.detailUrl,
+                        baseUrl = SourceHolder.getSource(viewModel.mode).baseUrl,
                         canDownload = canUseSourceActions,
                         onBackClick = onBackClick,
                         onSearchClick = { onNavigateToSearchWithQuery(viewModel.searchTitle) },
@@ -608,6 +609,7 @@ private fun sourceLabel(state: SourceInfoState): String? = when (state) {
 @Composable
 private fun TopAppBar(
     detailUrl: String = "",
+    baseUrl: String = "",
     canDownload: Boolean = true,
     onBackClick: () -> Unit,
     onSearchClick: () -> Unit,
@@ -680,9 +682,11 @@ private fun TopAppBar(
                         text = { Text(stringResource(id = R.string.website_address)) },
                         onClick = {
                             expanded = false
-                            // gogoanime 的detailUrl包含域名地址，其他的不包含，所以需要判断一下
+                            // 详情请求成功后会回写实际可用域名到 detailUrl（含 http）；
+                            // 未回写（如源不支持）时用当前详情源的 baseUrl 拼相对路径
                             val url =
-                                if (detailUrl.contains("http")) detailUrl else "${SourceHolder.currentSource.baseUrl}$detailUrl"
+                                if (detailUrl.contains("http")) detailUrl
+                                else "${baseUrl.trimEnd('/')}/${detailUrl.trimStart('/')}"
                             uriHandler.openUri(url)
                         },
                         leadingIcon = {

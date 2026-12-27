@@ -12,6 +12,11 @@ data class AnimeDetailBean(
     val channels: Map<Int, List<EpisodeBean>> = emptyMap(), /* 剧集多线路支持 */
     /** 站点声明的总集数（采集源 `vod_total`；番剧站没有该字段时为 0） */
     val totalEpisodes: Int = 0,
+    /**
+     * 本次详情请求实际成功的完整地址（含实际可用域名）；为空表示源没有回写
+     * （老源/非常规地址）。详情页与收藏记录据此回写「网站地址 / 上次可用地址」。
+     */
+    val resolvedUrl: String = "",
 ) {
     fun toAnimeDetail(): AnimeDetail {
         val tempChannels = if (episodes.isNotEmpty()) { /* 保持对旧的不支持多线路的兼容 */
@@ -34,6 +39,7 @@ data class AnimeDetailBean(
             relatedAnimes = relatedAnimes.map { it.toAnime() },
             channelIndex = primaryKey ?: 0,
             channels = tempChannels,
+            resolvedUrl = resolvedUrl,
         )
     }
 }

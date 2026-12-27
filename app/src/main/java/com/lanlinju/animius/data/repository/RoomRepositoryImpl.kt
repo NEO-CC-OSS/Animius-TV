@@ -8,6 +8,7 @@ import com.lanlinju.animius.domain.model.Episode
 import com.lanlinju.animius.domain.model.Favourite
 import com.lanlinju.animius.domain.model.History
 import com.lanlinju.animius.domain.repository.RoomRepository
+import com.lanlinju.animius.util.FavouriteIdentity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -31,24 +32,41 @@ class RoomRepositoryImpl @Inject constructor(
     }
 
     override suspend fun addOrRemoveFavourite(favourite: Favourite) {
-        val hasFavourite = checkFavourite(favourite.detailUrl).first()
-        if (hasFavourite) {
-            favouriteDao.deleteFavouriteByDetailUrl(favourite.detailUrl)
+        val key = favourite.canonicalKey.ifBlank {
+            FavouriteIdentity.canonicalKey(
+                favourite.sourceMode,
+                favourite.detailUrl,
+            )
+        }
+        if (key.isBlank()) return
+        val hasFavourite = favouriteDao.checkFavouriteByCanonicalKey(key).first()
+        if (hasFavourite != null) {
+            favouriteDao.deleteFavouriteByCanonicalKey(key)
         } else {
             favouriteDao.insertFavourite(favourite.toFavouriteEntity())
         }
     }
 
-    override suspend fun checkFavourite(detailUrl: String): Flow<Boolean> {
+    override suspend fun checkFavourite(canonicalKey: String): Flow<Boolean> {
         return flow {
-            favouriteDao.checkFavourite(detailUrl).collect {
+            if (canonicalKey.isBlank()) {
+                emit(value = false)
+                return@flow
+            }
+            favouriteDao.checkFavouriteByCanonicalKey(canonicalKey).collect {
                 emit(value = it != null)
             }
         }
     }
 
-    override suspend fun removeFavourite(detailUrl: String) {
-        favouriteDao.deleteFavouriteByDetailUrl(detailUrl)
+    override suspend fun removeFavourite(canonicalKey: String) {
+        if (canonicalKey.isBlank()) return
+        favouriteDao.deleteFavouriteByCanonicalKey(canonicalKey)
+    }
+
+    override suspend fun updateFavouriteDetailUrl(canonicalKey: String, detailUrl: String) {
+        if (canonicalKey.isBlank() || detailUrl.isBlank()) return
+        favouriteDao.updateDetailUrlByCanonicalKey(canonicalKey, detailUrl)
     }
 
     override suspend fun addHistory(history: History) {

@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lanlinju.animius.data.local.dao.FavouriteDao
 import com.lanlinju.animius.data.local.database.AnimeDatabase
 import com.lanlinju.animius.data.local.entity.FavouriteEntity
+import com.lanlinju.animius.util.FavouriteIdentity
 import com.lanlinju.animius.util.SourceMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -71,14 +72,16 @@ class FavouriteDaoTest {
     @Throws(Exception::class)
     fun daoGetFavourite_returnsFavouriteFromDB() = runBlocking {
         addOneFavouriteToDb()
-        val favourite = favouriteDao.getFavouriteByDetailUrl("/video1")
+        val favourite = favouriteDao.getFavouriteByCanonicalKey(favourite1.canonicalKey)
         assertEquals(favourite.first(), favourite1)
     }
 
     @Test
     @kotlin.jvm.Throws(Exception::class)
     fun daoCheckFavourite_returnsNullFromDB() = runBlocking {
-        val favourite = favouriteDao.checkFavourite("/video3").first()
+        val favourite = favouriteDao.checkFavouriteByCanonicalKey(
+            FavouriteIdentity.canonicalKey(SourceMode.Skr, "/video3")
+        ).first()
         assertNull(favourite)
     }
 
@@ -86,8 +89,34 @@ class FavouriteDaoTest {
     @kotlin.jvm.Throws(Exception::class)
     fun daoCheckFavourite_returnsNotNullFromDB() = runBlocking {
         addOneFavouriteToDb()
-        val favourite = favouriteDao.checkFavourite(favourite1.detailUrl).first()
+        val favourite = favouriteDao.checkFavouriteByCanonicalKey(favourite1.canonicalKey).first()
         assertNotNull(favourite)
+    }
+
+    @Test
+    fun daoCheckFavourite_sameCmsIdDifferentDomainsIsSameIdentity() = runBlocking {
+        val a = FavouriteEntity(
+            title = "战车椅子",
+            detailUrl = "https://a.example/api.php/provide/vod/?ac=detail&ids=123",
+            imgUrl = "",
+            source = SourceMode.Lz.name,
+        )
+        favouriteDao.insertFavourite(a)
+        val same = FavouriteIdentity.canonicalKey(
+            SourceMode.Lz,
+            "https://b.example/api.php/provide/vod/?ac=detail&ids=123",
+        )
+        assertNotNull(favouriteDao.checkFavouriteByCanonicalKey(same).first())
+        assertEquals(a.canonicalKey, same)
+    }
+
+    @Test
+    fun daoUpdateDetailUrl_keepsIdentity() = runBlocking {
+        addOneFavouriteToDb()
+        val newUrl = "https://new.example/api.php/provide/vod/?ac=detail&ids=1"
+        favouriteDao.updateDetailUrlByCanonicalKey(favourite1.canonicalKey, newUrl)
+        val favourite = favouriteDao.getFavouriteByCanonicalKey(favourite1.canonicalKey).first()
+        assertEquals(newUrl, favourite?.detailUrl)
     }
 
     private suspend fun addOneFavouriteToDb() {

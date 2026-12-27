@@ -18,7 +18,7 @@ internal object CmsDomainPolicy {
     /** 一次请求最多顺延几个候选（首个域名之外） */
     const val MAX_FALLBACK_CANDIDATES = 2
 
-    /** 首轮尝试上限：首个 + 顺延额度 */
+    /** 旧版首轮尝试上限（仅用于 [shouldPullRemote] 的预算判断；2.1.1 起 failover 不再按它截断候选） */
     const val FIRST_ROUND_BUDGET = 1 + MAX_FALLBACK_CANDIDATES
 
     private const val SCHEME = "https://"

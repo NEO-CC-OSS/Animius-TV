@@ -825,7 +825,14 @@ class SourceResolver @Inject constructor(
             }
             "MATCH verify rank=$rank ok title=$detailTitle score=$detailScore"
                 .log("BehaviorTrace")
-            return ResolvedSource(state.mode, detailUrl, detailTitle, detail.episodes, detail)
+            return ResolvedSource(
+                mode = state.mode,
+                // 顺延成功后用本次实际成功的完整地址（含可用域名），而不是搜索时的旧域名
+                detailUrl = bean.resolvedUrl.ifBlank { detailUrl },
+                siteTitle = detailTitle,
+                episodes = detail.episodes,
+                detail = detail,
+            )
         }
         return null
     }
@@ -892,7 +899,7 @@ class SourceResolver @Inject constructor(
             val video = animeApi.getVideoData(episode.url, mode)
             return ResolvedEpisode(
                 mode = mode,
-                detailUrl = match.url,
+                detailUrl = detail.resolvedUrl.ifBlank { match.url },
                 siteTitle = detail.title,
                 episodes = episodes,
                 episodeIndex = episodeIndex,
@@ -911,7 +918,7 @@ class SourceResolver @Inject constructor(
         if (detail.episodes.isEmpty()) return null
         return ResolvedSource(
             mode = match.mode,
-            detailUrl = match.detailUrl,
+            detailUrl = bean.resolvedUrl.ifBlank { match.detailUrl },
             siteTitle = detail.title.ifBlank { match.siteTitle },
             episodes = detail.episodes,
             detail = detail,

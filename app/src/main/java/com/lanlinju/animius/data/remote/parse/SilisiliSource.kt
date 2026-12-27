@@ -130,7 +130,15 @@ object SilisiliSource : AnimeSource {
     }
 
     override suspend fun getAnimeDetail(detailUrl: String): AnimeDetailBean {
-        val source = getHtml("$baseUrl/$detailUrl")
+        // 收藏页/规范身份给的是去掉域名的路径（可能带前导 /）；补成完整地址再请求，
+        // 并把实际成功的完整地址回写（resolvedUrl），供详情页「网站地址」/收藏记录更新。
+        val target = detailUrl.trim()
+        val fullUrl = if (target.startsWith("http://") || target.startsWith("https://")) {
+            target
+        } else {
+            "${baseUrl.trimEnd('/')}/${target.trimStart('/')}"
+        }
+        val source = getHtml(fullUrl)
         val document = Jsoup.parse(source)
 
         // h1 内混有评分块（div.score-wrap，如 "10.0 ×6次评分"）；显式删掉再取完整标题，
@@ -162,7 +170,8 @@ object SilisiliSource : AnimeSource {
         val relatedAnimes = getAnimeList(document)
 
         return AnimeDetailBean(
-            title, img, description, tagTitles, relatedAnimes, channels = channels
+            title, img, description, tagTitles, relatedAnimes, channels = channels,
+            resolvedUrl = fullUrl,
         )
     }
 

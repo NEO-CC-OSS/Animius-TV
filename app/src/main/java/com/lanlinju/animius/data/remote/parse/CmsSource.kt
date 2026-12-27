@@ -11,6 +11,8 @@ import com.lanlinju.animius.util.log
 import com.lanlinju.animius.util.preferences
 import java.io.File
 import java.net.URLEncoder
+import java.util.Collections
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -40,9 +42,17 @@ import org.jsoup.Jsoup
  * - **只在快速失败时顺延**（连接重置 / DNS 失败 / 非 200 / 非 JSON 挑战页），最多 2 个候选；
  *   超时类失败不顺延（换域名只会把总耗时翻倍）；
  * - 内置候选试完、或首轮预算耗尽，才按需拉 metadata 分支的 `sources.json`
- *   （常态零请求，24 h 内不重复拉，清单未上线时 404 也记 24 h）；
- * - 顺延成功即更新 [baseUrl]，后续详情/取址自动拼新域名；用户自定义域名**初始**第一优先
- *   （顺延成功后由实际可用的域名排第一，避免每次先撞死域名），自动顺延**不写回设置**。
+ *   （常态零请求，24 h 内不重复拉，清单未上线时 404 也记 24 h）。
+ *
+ * 2.1.1 / 06 改造（同源多域名轮取）：
+ * - 不再用共享可变 [baseUrl] 作为当前域名的唯一真相：每次请求开始时取一份候选快照
+ *   （短期记忆的上次成功域名 → 用户自定义 → 内置全部候选），请求过程只认这份快照；
+ *   并发请求互不覆盖，结果地址按各自实际成功的域名拼出；
+ * - 候选全部有机会（不再因 3 次上限漏掉内置域名）；首选先发，其余候选稍后并发接上，
+ *   整段仍受 10 s 预算约束；
+ * - 上次成功域名只做 5 分钟短期提示，失败立即降级/清除，过期重新轮；
+ * - 成功判定校验 JSON 结构（搜索接受合法空 list；详情要求 list 非空对象），
+ *   结构不符视为该域名失败并继续试下一个。
  */
 abstract class CmsSource : AnimeSource {
 
@@ -55,8 +65,11 @@ abstract class CmsSource : AnimeSource {
     /** 每个源的日志/诊断前缀，如 `Lz` */
     protected abstract val modeTag: String
 
-    /** 域名顺延（快速失败才换下一个；超时不换） */
+    /** 域名顺延（任何失败都换下一个；总耗时由 10 s 预算封顶） */
     private val failover: CmsDomainFailover by lazy { CmsDomainFailover(modeTag) }
+
+    /** 上次成功域名的短期提示（TTL 5 分钟），只影响候选排序，不是请求真相 */
+    private val domainMemory: CmsDomainMemory by lazy { CmsDomainMemory() }
 
     override suspend fun getHomeData(): List<HomeBean> = emptyList()
 
@@ -65,8 +78,11 @@ abstract class CmsSource : AnimeSource {
     override suspend fun getSearchData(query: String, page: Int): List<AnimeBean> {
         if (query.isBlank()) return emptyList()
         val startedAt = System.currentTimeMillis()
-        val text = fetchCmsJson("/api.php/provide/vod/?ac=detail&wd=${encode(query)}&pg=$page")
-        val items = parseCmsSearchItems(text, baseUrl, modeTag)
+        val outcome = fetchCmsJson(
+            target = "/api.php/provide/vod/?ac=detail&wd=${encode(query)}&pg=$page",
+            accept = CmsResponseValidator::isSearchResponse,
+        )
+        val items = parseCmsSearchItems(outcome.body, outcome.domain, modeTag)
         val elapsed = System.currentTimeMillis() - startedAt
         "CMS search mode=$modeTag kw=$query page=$page total=${items.size} ms=$elapsed"
             .log("BehaviorTrace")
@@ -77,8 +93,11 @@ abstract class CmsSource : AnimeSource {
         // 搜索结果是绝对地址（可能带旧域名）：只取「路径 + 查询」重新按候选顺序请求，
         // 这样主域名失效后已缓存的旧详情地址也能落到新域名上
         val target = CmsDomainPolicy.requestTarget(detailUrl)
-        val text = if (target == null) fetchText(detailUrl) else fetchCmsJson(target)
-        return parseCmsDetail(text, modeTag)
+        if (target == null) {
+            return parseCmsDetail(fetchText(detailUrl), modeTag).copy(resolvedUrl = detailUrl)
+        }
+        val outcome = fetchCmsJson(target, CmsResponseValidator::isDetailResponse)
+        return parseCmsDetail(outcome.body, modeTag).copy(resolvedUrl = outcome.domain + target)
     }
 
     override suspend fun getVideoData(episodeUrl: String): VideoBean {
@@ -91,50 +110,57 @@ abstract class CmsSource : AnimeSource {
     }
 
     /**
-     * 按候选顺序请求 `{domain}{target}`；快速失败换下一个，成功即更新 [baseUrl]。
+     * 按本次候选快照请求 `{domain}{target}`：首选先发，其余候选稍后并发接上，先成功先用。
      *
      * 整段顺延（含二次机会拉远程清单）有 [DOMAIN_FAILOVER_BUDGET_MS] 外层预算，**严格小于**上层
      * `SourceResolver.PER_SOURCE_TIMEOUT_MS`（12 s）：外层超时是后启动、截止更晚，预算相等时永远是
      * 外层先触发并吞掉「已尝试哪些域名」的文案，所以这里留 2 s 余量让本层先抛出带原因的失败。
      * 预算耗尽按「全部候选失败」抛，让上层照常换源并展示原因。
+     *
+     * 并发请求各自持有候选快照；成功只更新短期提示 [domainMemory]，不写共享 [baseUrl]，
+     * 返回体与结果地址由调用方按 [CmsDomainFailover.Outcome.domain] 拼出。
      */
-    private suspend fun fetchCmsJson(target: String): String {
+    private suspend fun fetchCmsJson(
+        target: String,
+        accept: (String) -> Boolean,
+    ): CmsDomainFailover.Outcome {
         // 超时时 failover 内部的 tried 列表拿不到，这里自己记一份，保证文案能带「已尝试哪些域名」
-        val tried = mutableListOf<String>()
-        val outcome = withTimeoutOrNull(DOMAIN_FAILOVER_BUDGET_MS) {
-            failover.fetch(
-                domains = domainCandidates(),
-                fetch = { domain ->
-                    tried += domain
-                    fetchText(domain + target)
-                },
-                onExhausted = { triedDomains -> remoteDomains(triedDomains) },
-            )
-        } ?: run {
-            val hosts = tried.joinToString("、") { it.substringAfter("://").trimEnd('/') }
-                .ifEmpty { "-" }
-            throw CmsDomainException("${CmsDomainFailover.USER_MESSAGE}（已尝试 $hosts；超时）")
-        }
-        val accepted = outcome.domain
-        if (accepted != CmsDomainPolicy.canonical(baseUrl)) {
-            baseUrl = accepted
-            "CMS domain switch mode=$modeTag base=$accepted tried=${outcome.tried.size}"
-                .log("BehaviorTrace")
-        }
-        return outcome.body
-    }
-
-    /**
-     * 首轮候选：当前域名（用户自定义或上次成功的）→ 用户自定义 → 内置。
-     * 当前域名放第一位，避免「已经换到能用的域名，下次又从死掉的自定义域名重试一遍」。
-     * 远程清单缓存**不进首轮**（见 [CmsDomainPolicy.firstRoundCandidates]）。
-     */
-    private fun domainCandidates(): List<String> =
-        CmsDomainPolicy.firstRoundCandidates(
-            current = baseUrl,
+        val tried = Collections.synchronizedList(mutableListOf<String>())
+        val preferredAtStart = domainMemory.preferred()
+        val candidates = CmsDomainPolicy.firstRoundCandidates(
+            current = preferredAtStart.orEmpty(),
             userDomain = userDomainOrNull(),
             builtIn = CANDIDATE_DOMAINS,
         )
+        val outcome = try {
+            withTimeoutOrNull(DOMAIN_FAILOVER_BUDGET_MS) {
+                failover.fetch(
+                    domains = candidates,
+                    fetch = { domain -> fetchText(domain + target) },
+                    accept = accept,
+                    onExhausted = { triedDomains -> remoteDomains(triedDomains) },
+                    onTry = { domain -> tried += domain },
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 全部候选失败：本次首选（短期记忆）立即降级/清除，不长期固定死域名
+            if (preferredAtStart != null) domainMemory.invalidateIf(preferredAtStart)
+            throw e
+        }
+        if (outcome == null) {
+            if (preferredAtStart != null) domainMemory.invalidateIf(preferredAtStart)
+            val hosts = synchronized(tried) { tried.toList() }
+                .joinToString("、") { it.substringAfter("://").trimEnd('/') }
+                .ifEmpty { "-" }
+            throw CmsDomainException("${CmsDomainFailover.USER_MESSAGE}（已尝试 $hosts；超时）")
+        }
+        domainMemory.remember(outcome.domain)
+        "CMS domain pick mode=$modeTag base=${outcome.domain} tried=${outcome.tried.size}"
+            .log("BehaviorTrace")
+        return outcome
+    }
 
     /**
      * 首轮全挂后的「二次机会」：内置候选试完**或**首轮预算耗尽，才去拉远程清单（常态零请求）。
@@ -146,7 +172,6 @@ abstract class CmsSource : AnimeSource {
             .log("BehaviorTrace")
         val domains = sharedSourcesLoader.load(modeTag)
         val extra = domains.filterNot { it in tried }
-            .take(CmsDomainPolicy.MAX_FALLBACK_CANDIDATES)
         if (extra.isNotEmpty()) {
             "CMS domain fallback mode=$modeTag try=${tried.size} extra=${extra.size}"
                 .log("BehaviorTrace")

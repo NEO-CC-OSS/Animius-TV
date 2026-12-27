@@ -24,6 +24,7 @@ import com.lanlinju.animius.presentation.navigation.Screen
 import com.lanlinju.animius.util.KEY_AD_FILTER_ENABLED
 import com.lanlinju.animius.util.KEY_AD_FILTER_HEURISTIC_ENABLED
 import com.lanlinju.animius.util.KEY_USE_DOWNLOAD_DIRECTORY
+import com.lanlinju.animius.util.FavouriteIdentity
 import com.lanlinju.animius.util.Resource
 import com.lanlinju.animius.util.SourceMode
 import com.lanlinju.animius.util.adFilterPolicyFor
@@ -132,6 +133,10 @@ class AnimeDetailViewModel @Inject constructor(
     /** 连续点重试时取消上一轮解析，避免两个协程互相覆盖状态 */
     private var resolveJob: Job? = null
 
+    /** 收藏心形当前按规范身份（源 + 番剧编号）观察的 key 与收集任务 */
+    private var favouriteKey: String = ""
+    private var favouriteJob: Job? = null
+
     /** 骨架出现的时刻：只用于 `DETAIL skeleton shown → DETAIL episodes ready` 的耗时打点 */
     private var skeletonShownAt: Long? = null
 
@@ -159,7 +164,47 @@ class AnimeDetailViewModel @Inject constructor(
             if (it.metadataId > 0 || it.detailUrl.isBlank()) {
                 resolveMetadata()
             } else {
+                observeFavourite(favouriteKeyFor(this.detailUrl))
                 getAnimeDetail(this.detailUrl)
+            }
+        }
+    }
+
+    /** 规范身份：源 + 番剧编号（CMS 取 ids，Silisili 取规范路径）；空地址返回空串 */
+    private fun favouriteKeyFor(url: String): String =
+        if (url.isBlank()) "" else FavouriteIdentity.canonicalKey(mode, url)
+
+    /**
+     * 按规范身份观察是否已收藏：无论从首页/周表/搜索/收藏/历史进入，
+     * 同一部番（即使域名不同）心形状态一致；收藏/删除后由 Flow 自动同步。
+     */
+    private fun observeFavourite(key: String) {
+        if (key.isBlank()) {
+            _isFavourite.value = false
+            return
+        }
+        if (key == favouriteKey && favouriteJob?.isActive == true) return
+        favouriteKey = key
+        favouriteJob?.cancel()
+        favouriteJob = viewModelScope.launch {
+            roomRepository.checkFavourite(key).collect { _isFavourite.value = it }
+        }
+    }
+
+    /**
+     * 顺延成功后回写实际可用地址：本次详情页 detailUrl（网站地址/历史/下载键）指向实际成功域名，
+     * 收藏记录里保存的 detailUrl 同步更新；身份（canonical_key）不变，回写失败不影响收藏。
+     */
+    private fun applyResolvedUrl(resolvedUrl: String) {
+        val resolved = resolvedUrl.trim()
+        if (resolved.isEmpty()) return
+        val key = favouriteKeyFor(resolved).ifBlank { favouriteKeyFor(detailUrl) }
+        val changed = resolved != detailUrl
+        if (changed) detailUrl = resolved
+        observeFavourite(key)
+        if (changed && key.isNotBlank()) {
+            viewModelScope.launch {
+                roomRepository.updateFavouriteDetailUrl(key, resolved)
             }
         }
     }
@@ -223,6 +268,7 @@ class AnimeDetailViewModel @Inject constructor(
                 is SourceResolveResult.Success -> {
                     detailUrl = result.source.detailUrl
                     mode = result.source.mode
+                    observeFavourite(favouriteKeyFor(detailUrl))
                     _sourceInfo.value = SourceInfoState.Ready(
                         mode = result.source.mode,
                         siteTitle = result.source.siteTitle,
@@ -273,7 +319,8 @@ class AnimeDetailViewModel @Inject constructor(
     /** 解析成功后用解析层已取到的详情合并历史进度，再用元数据覆盖标题/封面/简介/标签 */
     private fun loadResolvedDetail(preloaded: AnimeDetail) {
         viewModelScope.launch {
-            _isFavourite.value = roomRepository.checkFavourite(detailUrl).first()
+            applyResolvedUrl(preloaded.resolvedUrl)
+            observeFavourite(favouriteKeyFor(detailUrl))
             getAnimeDetailUseCase.fromPreloaded(detailUrl, preloaded).collect {
                 _metadataDetailState.value = when (it) {
                     is Resource.Success -> Resource.Success(
@@ -300,10 +347,11 @@ class AnimeDetailViewModel @Inject constructor(
 
     private fun getAnimeDetail(detailUrl: String) {
         viewModelScope.launch {
-            _isFavourite.value = roomRepository.checkFavourite(detailUrl).first()
+            observeFavourite(favouriteKeyFor(detailUrl))
             getAnimeDetailUseCase(detailUrl, mode).collect { state ->
                 val merged = if (state is Resource.Success) {
                     val detail = state.data!!
+                    applyResolvedUrl(detail.resolvedUrl)
                     // 混合详情（tv.9 切片 3）：源站标题在本地轻包反查元数据，
                     // 命中则标题/封面/简介/标签/相关推荐用元数据，剧集仍是源站；反查不到纯源站展示。
                     // 只查一次：Room 的剧集/历史 Flow 会多次 emit，重复全量遍历没有意义。
@@ -328,9 +376,11 @@ class AnimeDetailViewModel @Inject constructor(
         // 骨架态（还没解析到源）detailUrl 为空：这种收藏从收藏页点开只带空地址，
         // 会变成 metadataId=0 + 标题空 → 永久 Error，所以直接不写库（UI 也已禁用入口）
         if (favourite.detailUrl.isBlank()) return
+        val key = favourite.canonicalKey.ifBlank { favouriteKeyFor(favourite.detailUrl) }
+        if (key.isBlank()) return
         viewModelScope.launch {
             _isFavourite.value = !_isFavourite.value
-            roomRepository.addOrRemoveFavourite(favourite)
+            roomRepository.addOrRemoveFavourite(favourite.copy(canonicalKey = key))
         }
     }
 

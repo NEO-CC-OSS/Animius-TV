@@ -32,9 +32,9 @@ class FavouriteViewModel @Inject constructor(
         }
     }
 
-    fun removeFavourite(detailUrl: String) {
+    fun removeFavourite(canonicalKey: String) {
         viewModelScope.launch {
-            roomRepository.removeFavourite(detailUrl)
+            roomRepository.removeFavourite(canonicalKey)
         }
     }
 }

@@ -14,17 +14,20 @@ interface FavouriteDao {
     @Query("SELECT * FROM $FAVOURITE_TABLE ORDER BY created_at DESC")
     fun getAllFavourites(): Flow<List<FavouriteEntity>>
 
-    @Query("SELECT * FROM $FAVOURITE_TABLE  WHERE detail_url = :detailUrl")
-    fun getFavouriteByDetailUrl(detailUrl: String): Flow<FavouriteEntity>
+    @Query("SELECT * FROM $FAVOURITE_TABLE WHERE canonical_key = :canonicalKey")
+    fun getFavouriteByCanonicalKey(canonicalKey: String): Flow<FavouriteEntity?>
 
-    @Query("SELECT * FROM $FAVOURITE_TABLE  WHERE detail_url = :detailUrl")
-    fun checkFavourite(detailUrl: String): Flow<FavouriteEntity?>
+    @Query("SELECT * FROM $FAVOURITE_TABLE WHERE canonical_key = :canonicalKey")
+    fun checkFavouriteByCanonicalKey(canonicalKey: String): Flow<FavouriteEntity?>
 
     @Delete
     suspend fun deleteFavourite(favourite: FavouriteEntity)
 
-    @Query("DELETE FROM $FAVOURITE_TABLE  WHERE detail_url = :detailUrl")
-    suspend fun deleteFavouriteByDetailUrl(detailUrl: String)
+    @Query("DELETE FROM $FAVOURITE_TABLE WHERE canonical_key = :canonicalKey")
+    suspend fun deleteFavouriteByCanonicalKey(canonicalKey: String)
+
+    @Query("UPDATE $FAVOURITE_TABLE SET detail_url = :detailUrl WHERE canonical_key = :canonicalKey")
+    suspend fun updateDetailUrlByCanonicalKey(canonicalKey: String, detailUrl: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFavourite(favourite: FavouriteEntity)
