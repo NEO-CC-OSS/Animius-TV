@@ -21,7 +21,12 @@ class GetAnimeDetailUseCase @Inject constructor(
                 is Resource.Loading -> emit(Resource.Loading)
                 is Resource.Success -> {
                     try {
-                        emitMergedWithHistory(detailUrl, resource.data!!)
+                        val detail = resource.data!!
+                        // 2.1.1 / 06 QA 打回修复：从收藏页进入时 detailUrl 是去掉域名的规范路径
+                        // （/api.php/provide/vod/?ac=detail&ids=123），而 history_table 存的是绝对地址。
+                        // 详情返回带 resolvedUrl（本次实际成功的绝对地址）后必须用它去查历史，
+                        // 否则「已看」标记和续播位置会丢失。
+                        emitMergedWithHistory(detail.resolvedUrl.ifBlank { detailUrl }, detail)
                     } catch (e: Exception) {
                         emit(Resource.Error(error = e))
                     }
@@ -36,7 +41,7 @@ class GetAnimeDetailUseCase @Inject constructor(
     fun fromPreloaded(detailUrl: String, detail: AnimeDetail): Flow<Resource<AnimeDetail?>> {
         return flow {
             try {
-                emitMergedWithHistory(detailUrl, detail)
+                emitMergedWithHistory(detail.resolvedUrl.ifBlank { detailUrl }, detail)
             } catch (e: Exception) {
                 emit(Resource.Error(error = e))
             }

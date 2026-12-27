@@ -137,6 +137,9 @@ class AnimeDetailViewModel @Inject constructor(
     private var favouriteKey: String = ""
     private var favouriteJob: Job? = null
 
+    /** 已回写过收藏「上次可用地址」的 resolvedUrl：避免 Room Flow 多次 emit 重复写库 */
+    private var lastNotifiedResolvedUrl: String? = null
+
     /** 骨架出现的时刻：只用于 `DETAIL skeleton shown → DETAIL episodes ready` 的耗时打点 */
     private var skeletonShownAt: Long? = null
 
@@ -199,10 +202,13 @@ class AnimeDetailViewModel @Inject constructor(
         val resolved = resolvedUrl.trim()
         if (resolved.isEmpty()) return
         val key = favouriteKeyFor(resolved).ifBlank { favouriteKeyFor(detailUrl) }
-        val changed = resolved != detailUrl
-        if (changed) detailUrl = resolved
+        if (resolved != detailUrl) detailUrl = resolved
         observeFavourite(key)
-        if (changed && key.isNotBlank()) {
+        // 只要这次拿到的实际可用地址与上次回写过的不同，就更新收藏记录的「上次可用地址」。
+        // 元数据路径下 detailUrl 在进这里之前已经被设成 resolvedUrl（changed=false 的旧写法会漏回写）；
+        // 无此收藏时 UPDATE 影响 0 行，无副作用。
+        if (key.isNotBlank() && resolved != lastNotifiedResolvedUrl) {
+            lastNotifiedResolvedUrl = resolved
             viewModelScope.launch {
                 roomRepository.updateFavouriteDetailUrl(key, resolved)
             }

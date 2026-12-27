@@ -30,6 +30,12 @@ data class FavouriteEntity(
     @ColumnInfo(name = "canonical_key") val canonicalKey: String =
         runCatching { FavouriteIdentity.canonicalKey(SourceMode.valueOf(source), detailUrl) }.getOrDefault("")
 ) {
+    init {
+        // 唯一索引下空串只允许一条：宁可在这里直接失败，也不让第二条空串在写库时静默冲突。
+        // 所有写入入口（AnimeDetailViewModel.favourite / RoomRepositoryImpl）都已挡掉空 key。
+        require(canonicalKey.isNotBlank()) { "FavouriteEntity.canonicalKey 不能为空" }
+    }
+
     fun toFavourite(): Favourite {
         return Favourite(
             title = title,

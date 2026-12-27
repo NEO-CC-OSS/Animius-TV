@@ -128,4 +128,22 @@ class FavouriteIdentityTest {
             FavouriteIdentity.cmsVodId("https://a.example.com/api.php/provide/vod/?ac=detail&ids=abc"),
         )
     }
+
+    /**
+     * 在用源的分类期望被钉死：当前 CmsSource 子类只有 Lz/Bf/Md（其余 selectable 只有 Silisili）。
+     * 新增 CmsSource 子类时要同步改 `FavouriteIdentity.isCms`，否则新源会退化成路径身份
+     * （同一番不同域名不认成同一条收藏）。
+     */
+    @Test
+    fun `selectable sources have explicit identity classification`() {
+        val selectable = SourceMode.entries.filter { it.selectable }.toSet()
+        assertEquals(
+            setOf(SourceMode.Lz, SourceMode.Bf, SourceMode.Md),
+            selectable.filter { FavouriteIdentity.isCms(it) }.toSet(),
+        )
+        assertEquals(
+            setOf(SourceMode.Silisili),
+            selectable.filterNot { FavouriteIdentity.isCms(it) }.toSet(),
+        )
+    }
 }

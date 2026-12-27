@@ -14,7 +14,13 @@ import java.net.URLDecoder
  */
 object FavouriteIdentity {
 
-    /** 当前在用的采集源（与 CmsSource 子类对应） */
+    /**
+     * 当前在用的采集源（与 CmsSource 子类一一对应：LzSource / BfSource / MdSource）。
+     *
+     * ⚠️ 新增 CmsSource 子类时必须同步加到这里，否则新源会退化成「路径身份」——
+     * 同一部番在 A/B 域名下会被认成两条收藏。`FavouriteIdentityTest` 会把在用源的分类
+     * 期望钉死，改动这里时单测会提醒同步。
+     */
     private val CMS_MODES = setOf(SourceMode.Lz, SourceMode.Bf, SourceMode.Md)
 
     fun isCms(mode: SourceMode): Boolean = mode in CMS_MODES
