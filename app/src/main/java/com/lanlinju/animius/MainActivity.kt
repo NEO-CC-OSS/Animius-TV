@@ -107,6 +107,18 @@ private fun App(modifier: Modifier = Modifier) {
                 )
             )
         },
+        onNavigateToMetadataDetailInSource = { metadataId, title, source ->
+            // 2.1.1 / 09 QA P1：收藏页打开有元数据 id 的收藏——只在该收藏的原源内解析，不跨源兜底
+            navigateDebounced(
+                Screen.AnimeDetail(
+                    detailUrl = "",
+                    mode = source,
+                    metadataId = metadataId,
+                    metadataTitle = title,
+                    restrictSource = source.name,
+                )
+            )
+        },
         onNavigateToVideoPlay = { parameters ->
             navigateDebounced(Screen.VideoPlayer(parameters))
         },
@@ -136,6 +148,5 @@ private fun App(modifier: Modifier = Modifier) {
         },
     )
 }
-
 
 

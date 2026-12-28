@@ -33,7 +33,8 @@ object FavouriteIdentity {
     private const val FINAL_SEASON = 99
 
     /** 采集站标题里的集数范围（`01-12`）与噪声后缀（`全集`/`无修`…）：归一前先去掉 */
-    private val RANGE_PATTERN = Regex("""\d{1,3}\s*[-~～]\s*\d{1,3}""")
+    // 数字边界：`01-12` 是集数范围；`2024-2025` 这种年份范围不能被当成集数范围（否则「某番 2024-2025」会被误剥）
+    private val RANGE_PATTERN = Regex("""(?<!\d)\d{1,3}\s*[-~～]\s*\d{1,3}(?!\d)""")
     private val YEAR_BRACKET = Regex("""[（(\[]\s*((?:19|20)\d{2})\s*[）)\]]""")
     private val YEAR_SPACED = Regex("""(?:\s|^)((?:19|20)\d{2})(?=\s|$)""")
     private val OVA_PATTERN = Regex("""(?i)(?<![a-z])(ova|oad)(?![a-z])""")

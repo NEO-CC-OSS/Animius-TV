@@ -12,6 +12,7 @@ import com.lanlinju.animius.data.repository.SourceResolveResult
 import com.lanlinju.animius.data.repository.SourceResolver
 import com.lanlinju.animius.util.SourceHealth
 import com.lanlinju.animius.util.SourceHealthOrder
+import com.lanlinju.animius.util.FavouriteOpenScope
 import com.lanlinju.animius.util.SourceHealthStore
 import com.lanlinju.animius.util.SourceMode
 import com.lanlinju.animius.util.SourceSchedule
@@ -520,6 +521,55 @@ class SourceResolverSchedulingTest {
         // 缓存的详情是「第一季」而目标是「第二季」：标题门槛（TitleMatcher.score 的季标比较）必须拒
         assertTrue(result is SourceResolveResult.Failure)
         assertTrue("季不同时缓存不能命中，应回退搜索", api.searchCalls.isNotEmpty())
+    }
+    // ------------------------------------------------------------------ 2.1.1 / 09 QA P1：收藏页打开只在原源内解析
+
+    @Test
+    fun `favourite opened in its own source only probes that source even when others are healthy`() = runBlocking {
+        val health = SourceHealthStore(schedule)
+        val scope = requireNotNull(FavouriteOpenScope.scopeFor(SourceMode.Bf))
+        val api = FakeApi(
+            search = { mode, _ ->
+                if (mode == SourceMode.Bf) listOf(AnimeBean("战车椅子", "", "https://bf/1")) else emptyList()
+            },
+            detail = { _, url ->
+                if (url == "https://bf/1") detailBean("战车椅子", "第01集" to "ep1")
+                else throw IllegalStateException("unexpected detail $url")
+            },
+        )
+        val result = SourceResolver(api, FakeStore(), health).resolveConcurrent(
+            title = "战车椅子",
+            metadataId = 180183,
+            currentMode = scope.preferred,
+            preferredMode = scope.preferred,
+            exclude = scope.exclude,
+            now = now,
+            deadlineMillis = deadline(),
+        )
+        assertTrue(result is SourceResolveResult.Success)
+        result as SourceResolveResult.Success
+        assertEquals(SourceMode.Bf, result.source.mode)
+        assertTrue("只应探 Bf：${api.searchCalls}", api.searchCalls.all { it.first == SourceMode.Bf })
+    }
+
+    @Test
+    fun `favourite opened in its own source fails without crossing sources when that source is unavailable`() = runBlocking {
+        val health = SourceHealthStore(schedule)
+        val scope = requireNotNull(FavouriteOpenScope.scopeFor(SourceMode.Bf))
+        val api = FakeApi(search = { _, _ -> emptyList() })
+        val result = SourceResolver(api, FakeStore(), health).resolveConcurrent(
+            title = "战车椅子",
+            metadataId = 180183,
+            currentMode = scope.preferred,
+            preferredMode = scope.preferred,
+            exclude = scope.exclude,
+            now = now,
+            deadlineMillis = deadline(),
+        )
+        assertTrue(result is SourceResolveResult.Failure)
+        result as SourceResolveResult.Failure
+        assertEquals(listOf(SourceMode.Bf), result.attempts.map { it.mode })
+        assertTrue("不可用也不能去别的源：${api.searchCalls}", api.searchCalls.all { it.first == SourceMode.Bf })
     }
     // ------------------------------------------------------------------ fakes
 

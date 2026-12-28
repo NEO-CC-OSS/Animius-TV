@@ -64,6 +64,13 @@ class FavouriteIdentityTest {
     }
 
     @Test
+    fun `year range is not mistaken for an episode range`() {
+        // 数字边界：2024-2025 是年份范围，不能像 01-12 那样被剥掉
+        assertEquals("t:某番20242025|s1", FavouriteIdentity.titleAnchor("某番 2024-2025"))
+        assertEquals("t:某番|s1", FavouriteIdentity.titleAnchor("某番 01-12"))
+    }
+
+    @Test
     fun `same name with a different year ova or remake is not merged`() {
         val base = FavouriteIdentity.titleAnchor("某番")
         assertNotEquals(base, FavouriteIdentity.titleAnchor("某番(2023)"))

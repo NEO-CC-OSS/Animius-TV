@@ -46,7 +46,7 @@ import com.lanlinju.animius.util.isWideScreen
 @Composable
 fun FavouriteScreen(
     onNavigateToAnimeDetail: (detailUrl: String, mode: SourceMode) -> Unit,
-    onNavigateToMetadataDetail: (metadataId: Long, title: String) -> Unit = { _, _ -> },
+    onNavigateToMetadataDetailInSource: (metadataId: Long, title: String, source: SourceMode) -> Unit = { _, _, _ -> },
 ) {
     val favouriteViewModel: FavouriteViewModel = hiltViewModel()
     val availableDataList = favouriteViewModel.favouriteList.collectAsState()
@@ -99,10 +99,15 @@ fun FavouriteScreen(
                                     label = anime.title,
                                     onClick = {
                                         // 2.1.1 / 09：身份不再含 vod_id（换域名会变）——
-                                        // 有元数据 id 就走元数据入口（按标题重新选源，跨域名/跨站点都能打开）；
+                                        // 有元数据 id 就按元数据入口打开，但**只在收藏的原源内**解析
+                                        // （同源内换域名/换编号也能打开；不跨源兜底，QA P1）；
                                         // 没有元数据 id（标题锚）才退回收藏里保存的上次可用地址。
                                         if (anime.metadataId > 0) {
-                                            onNavigateToMetadataDetail(anime.metadataId, anime.title)
+                                            onNavigateToMetadataDetailInSource(
+                                                anime.metadataId,
+                                                anime.title,
+                                                anime.sourceMode,
+                                            )
                                         } else {
                                             onNavigateToAnimeDetail(anime.detailUrl, anime.sourceMode)
                                         }

@@ -26,6 +26,7 @@ fun AnimeNavHost(
     navController: NavHostController,
     onNavigateToAnimeDetail: (detailUrl: String, mode: SourceMode) -> Unit,
     onNavigateToMetadataDetail: (metadataId: Long, title: String) -> Unit,
+    onNavigateToMetadataDetailInSource: (metadataId: Long, title: String, source: SourceMode) -> Unit,
     onNavigateToVideoPlay: (parameters: String) -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToDownload: () -> Unit,
@@ -45,6 +46,7 @@ fun AnimeNavHost(
             MainScreen(
                 onNavigateToAnimeDetail = onNavigateToAnimeDetail,
                 onNavigateToMetadataDetail = onNavigateToMetadataDetail,
+                onNavigateToMetadataDetailInSource = onNavigateToMetadataDetailInSource,
                 onNavigateToSearch = onNavigateToSearch,
                 onNavigateToSearchWithQuery = onNavigateToSearchWithQuery,
                 onNavigateToHistory = onNavigateToHistory,

@@ -34,6 +34,8 @@ sealed class Screen {
      *
      * - 普通入口（搜索/历史/收藏/下载）：detailUrl 非空、metadataId 为 0；
      * - 周表元数据条目：detailUrl 为空、metadataId > 0，进页后先解析可用源。
+     * - 收藏页打开「有元数据 id 的收藏」：restrictSource = 收藏的原源（`SourceMode.name`），
+     *   只在该源内按标题/锚点重新解析，不跨源兜底（2.1.1 / 09 QA P1）。
      */
     @Serializable
     data class AnimeDetail(
@@ -41,6 +43,7 @@ sealed class Screen {
         val mode: SourceMode,
         val metadataId: Long = 0,
         val metadataTitle: String = "",
+        val restrictSource: String = "",
     ) : Screen()
 
     @Serializable

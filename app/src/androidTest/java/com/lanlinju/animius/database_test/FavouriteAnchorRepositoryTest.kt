@@ -140,4 +140,41 @@ class FavouriteAnchorRepositoryTest {
         assertTrue(repository.checkFavourite("Lz|t:战车椅子|s1").first())
         assertTrue(repository.checkFavourite("Bf|t:战车椅子|s1").first())
     }
+
+    @Test
+    fun favouriteOpenedFromItsOwnSourceStaysInThatSourceAndHeartIsLit() = runBlocking {
+        // Bf 收藏（元数据锚 180183）；设备默认源是 Lz —— 收藏页打开时 restrictSource = Bf
+        repository.addOrRemoveFavourite(
+            Favourite(
+                title = "战车椅子",
+                detailUrl = "https://api.guangsuapi.com/api.php/provide/vod/?ac=detail&ids=220269",
+                imgUrl = "",
+                sourceMode = SourceMode.Bf,
+                metadataId = 180183,
+            )
+        )
+        assertEquals(1, repository.getFavourites().first().size)
+
+        // 心形观察只用 Bf 的候选键（元数据锚 + 标题锚）→ 命中（心形亮）
+        val bfKeys = FavouriteIdentity.candidateKeys(SourceMode.Bf, 180183, "战车椅子")
+        assertTrue(repository.checkFavouriteAny(bfKeys).first())
+        // 不会按 Lz 去认这条（不同源各自一条、不跨源合并）
+        assertFalse(
+            repository.checkFavouriteAny(
+                FavouriteIdentity.candidateKeys(SourceMode.Lz, 180183, "战车椅子")
+            ).first()
+        )
+
+        // 再点心形（Bf 键）→ 取消原条，不会多写一条
+        repository.addOrRemoveFavourite(
+            Favourite(
+                title = "战车椅子",
+                detailUrl = "https://hhzyapi.com/api.php/provide/vod/?ac=detail&ids=180183",
+                imgUrl = "",
+                sourceMode = SourceMode.Bf,
+                metadataId = 180183,
+            )
+        )
+        assertTrue("取消后应 0 条（不是新增一条）", repository.getFavourites().first().isEmpty())
+    }
 }

@@ -26,6 +26,7 @@ import com.lanlinju.animius.util.KEY_AD_FILTER_HEURISTIC_ENABLED
 import com.lanlinju.animius.util.KEY_USE_DOWNLOAD_DIRECTORY
 import com.lanlinju.animius.util.DefaultSourcePreference
 import com.lanlinju.animius.util.FavouriteIdentity
+import com.lanlinju.animius.util.FavouriteOpenScope
 import com.lanlinju.animius.util.Resource
 import com.lanlinju.animius.util.SourceMode
 import com.lanlinju.animius.util.adFilterPolicyFor
@@ -144,6 +145,12 @@ class AnimeDetailViewModel @Inject constructor(
     /** 当前详情页的展示标题（源站标题，或元数据合并后的标题）；收藏身份标题锚的兜底标题 */
     private var latestDetailTitle: String = ""
 
+    /**
+     * 收藏页打开「有元数据 id 的收藏」时的原源（`Screen.AnimeDetail.restrictSource`）：
+     * 只在该源内解析，不跨源兜底（2.1.1 / 09 QA P1）。空串 = 普通元数据入口（全部可选源）。
+     */
+    private var restrictSource: SourceMode? = null
+
     /** 骨架出现的时刻：只用于 `DETAIL skeleton shown → DETAIL episodes ready` 的耗时打点 */
     private var skeletonShownAt: Long? = null
 
@@ -168,6 +175,8 @@ class AnimeDetailViewModel @Inject constructor(
             this.detailUrl = it.detailUrl
             this.metadataId = it.metadataId
             this.metadataTitle = it.metadataTitle
+            this.restrictSource = it.restrictSource.takeIf { s -> s.isNotBlank() }
+                ?.let { name -> SourceMode.entries.firstOrNull { e -> e.name == name } }
             if (it.metadataId > 0 || it.detailUrl.isBlank()) {
                 resolveMetadata()
             } else {
@@ -257,6 +266,10 @@ class AnimeDetailViewModel @Inject constructor(
         val clean = keys.filter { it.isNotBlank() }.distinct()
         if (clean.isEmpty()) {
             _isFavourite.value = false
+            // 骨架态/身份暂时算不出：取消旧的观察，别让上一轮 Flow 的结果把心形再点亮
+            favouriteKey = ""
+            favouriteJob?.cancel()
+            favouriteJob = null
             return
         }
         val signature = clean.joinToString(",")
@@ -326,14 +339,27 @@ class AnimeDetailViewModel @Inject constructor(
             // 并发选源（先成功后取消其余）：所有设备统一，不再区分串行/并发
             // 2.1.1 / 08：「默认播放源」是独立偏好（自动 = null，不带用户偏好）；
             // currentMode 仍是条目所属源（收藏身份 key 里的「源」就是它），不参与排序。
+            // 2.1.1 / 09 QA P1：收藏页打开（restrictSource 非空）→ 只在该原源内解析，不跨源兜底。
+            val restrict = restrictSource
+            val scope = restrict?.let { FavouriteOpenScope.scopeFor(it) }
+            if (restrict != null && scope == null) {
+                val reason = "${restrict.name}: 收藏的源已停用（不跨源）"
+                _isSkeleton.value = false
+                _sourceInfo.value = SourceInfoState.Failed(reason, 1)
+                _metadataDetailState.value =
+                    AnimeDetailState.onResolveFailure(_metadataDetailState.value, reason)
+                "DETAIL resolve failed id=$metadataId reason=$reason".log("BehaviorTrace")
+                return@launch
+            }
             val result = sourceResolver.resolveConcurrent(
                 title = title,
                 originalTitle = item?.originalTitle.orEmpty(),
                 aliases = item?.aliases.orEmpty(),
                 expectedEpisodes = item?.totalEpisodes ?: 0,
                 metadataId = metadataId,
-                currentMode = mode,
-                preferredMode = DefaultSourcePreference.specified(),
+                currentMode = scope?.preferred ?: mode,
+                preferredMode = scope?.preferred ?: DefaultSourcePreference.specified(),
+                exclude = scope?.exclude ?: emptySet(),
                 onProgress = ::onResolveProgress,
             )
 

@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 fun MainScreen(
     onNavigateToAnimeDetail: (detailUrl: String, mode: SourceMode) -> Unit,
     onNavigateToMetadataDetail: (metadataId: Long, title: String) -> Unit,
+    onNavigateToMetadataDetailInSource: (metadataId: Long, title: String, source: SourceMode) -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToDownload: () -> Unit,
     onNavigateToSearch: () -> Unit,
@@ -89,7 +90,7 @@ fun MainScreen(
                 )
 
                 1 -> HomeScreen(onNavigateToAnimeDetail, onNavigateToMetadataDetail)
-                2 -> FavouriteScreen(onNavigateToAnimeDetail, onNavigateToMetadataDetail)
+                2 -> FavouriteScreen(onNavigateToAnimeDetail, onNavigateToMetadataDetailInSource)
             }
         }
     }
