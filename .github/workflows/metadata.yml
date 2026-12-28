@@ -1091,57 +1091,22 @@ jobs:
         run: |
           set -uo pipefail
           # 源域名清单是**增强项**：解析失败绝不能阻断元数据发布（红线：任一步失败都要保留原日历继续发布）。
-          # 从 App 源码的 CANDIDATE_DOMAINS 解析，保持「App 是唯一事实来源」。
-          # 客户端只在「内置候选域名全失败」时才按需拉取（见 docs/tasks/adhoc/02-P0数据自维护.md）。
-          python3 - <<'PY' || echo "::warning::sources.json 解析脚本异常，走沿用上一版逻辑"
-          import datetime
-          import json
-          import os
-          import re
-
-          BASE = "app/src/main/java/com/lanlinju/animius/data/remote/parse"
-          FILES = {"Lz": "LzSource.kt", "Bf": "BfSource.kt", "Md": "MdSource.kt"}
-          sources = {}
-          for tag, name in FILES.items():
-              path = os.path.join(BASE, name)
-              if not os.path.isfile(path):
-                  print("warn: missing %s" % path)
-                  continue
-              text = open(path, encoding="utf-8").read()
-              anchor = text.find("CANDIDATE_DOMAINS")
-              if anchor < 0:
-                  print("warn: CANDIDATE_DOMAINS not found in %s" % path)
-                  continue
-              # 只取定义处附近的窗口并跳过整行注释：避免注释里的 ASCII ')' 把正则截断
-              window = text[anchor:anchor + 800]
-              body = "\n".join(
-                  line for line in window.splitlines()
-                  if not line.strip().startswith("//")
-              )
-              domains = [d.strip() for d in re.findall(r'"(https://[^"]+)"', body)]
-              if not domains:
-                  print("warn: no https domain in %s" % path)
-                  continue
-              sources[tag] = {"domains": domains}
-
-          if not sources:
-              raise SystemExit("no sources parsed from App source")
-
-          payload = {
-              "schema": 1,
-              "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "sources": sources,
-          }
-          with open("sources.json", "w", encoding="utf-8", newline="\n") as f:
-              json.dump(payload, f, ensure_ascii=False, indent=1)
-              f.write("\n")
-          print("sources.json:", json.dumps(sources, ensure_ascii=False))
-          PY
-          # 尽力而为：解析不到就沿用上一版；校验失败只警告，绝不让元数据断更
+          # sources 从 App 源码的 CANDIDATE_DOMAINS 解析（App 是唯一事实来源）；
+          # 可选顶层 whitelist 来自仓库根的 source_whitelist.json（2.1.1 / 11：人工审核后提交的
+          # TVBox type=1 镜像白名单；工作流只做格式校验 + 30 天时效过滤，不自动抓 TVBox 配置）。
+          # 空/缺失/解析失败 → 生成的 sources.json 不带 whitelist（回滚生效）。
+          python3 .github/scripts/build_sources_manifest.py build \
+            --parse-dir app/src/main/java/com/lanlinju/animius/data/remote/parse \
+            --whitelist source_whitelist.json --out sources.json \
+            || echo "::warning::sources.json 构建脚本异常，走沿用上一版逻辑"
+          # 尽力而为：解析不到就沿用上一版；校验失败只警告，绝不让元数据断更。
+          # 沿用上一版时必须剥掉顶层 whitelist（防止清空 source_whitelist.json 后旧白名单被回退带回来）。
           if [ ! -f sources.json ]; then
             if [ -f prev/sources.json ]; then
               cp -f prev/sources.json sources.json
-              echo "::warning::sources.json 解析失败，沿用上一版"
+              python3 .github/scripts/build_sources_manifest.py strip --file sources.json \
+                || echo "::warning::剥离上一版 whitelist 失败（客户端仍会按 verified_at 30 天丢弃）"
+              echo "::warning::sources.json 解析失败，沿用上一版（已剥离 whitelist）"
             else
               echo "::warning::没有 sources.json（首轮或解析失败），本次不发布该文件"
             fi

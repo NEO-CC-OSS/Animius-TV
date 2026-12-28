@@ -1,0 +1,6 @@
+{
+ "schema": 1,
+ "updated_at": "2026-12-28T00:00:00Z",
+ "note": "由 tools/tvbox_pool_audit.py 生成，人工审核后提交；entries 为空 = 不使用白名单（回滚只需清空本数组）",
+ "entries": []
+}

@@ -443,4 +443,31 @@ class CmsDomainFailoverTest {
         assertFalse(message.contains("验证码"))
         assertFalse(error.riskControl)
     }
+
+    // ------------------------------------------------------------ 2.1.1 / 11：额外批次不能 index=0 无条件 0 延迟
+
+    @Test
+    fun `extra batch candidates start from index one so cooldown delay applies`() = runBlocking {
+        val seen = Collections.synchronizedList(mutableListOf<Pair<Int, String>>())
+        val outcome = failover(staggerMs = 0L).fetch(
+            domains = listOf("https://a.com"),
+            fetch = { domain ->
+                if (domain == "https://a.com") throw IOException("fail") else okBody
+            },
+            accept = CmsResponseValidator::isSearchResponse,
+            onExhausted = { listOf("https://extra.com") },
+            delayFor = { index, domain ->
+                seen += index to domain
+                // 模拟 CmsSource 的 delayFor：index==0 → 0，其余给冷却延迟
+                if (index == 0) 0L else 1_500L
+            },
+        )
+        assertEquals("https://extra.com", outcome.domain)
+        assertEquals("首轮首个候选仍是 index 0", 0, seen.first { it.second == "https://a.com" }.first)
+        assertEquals(
+            "额外批次的第一个候选不能是 index 0（否则刚冷却的白名单域名会被立刻再试）",
+            1,
+            seen.first { it.second == "https://extra.com" }.first,
+        )
+    }
 }

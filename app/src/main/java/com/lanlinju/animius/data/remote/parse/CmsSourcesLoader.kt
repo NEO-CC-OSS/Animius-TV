@@ -2,11 +2,13 @@ package com.lanlinju.animius.data.remote.parse
 
 import com.lanlinju.animius.util.log
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -73,7 +75,12 @@ internal class FileCmsSourcesCache(private val dir: File) : CmsSourcesCache {
 }
 
 /**
- * 按需拉远程域名清单（任务 C②）：**只在「内置候选全失败」时被调用**，常态零请求。
+ * 远程域名清单（任务 C②；2.1.1 / 11 加白名单与后台刷新）：
+ * - `sources` 清单：首轮全挂后按需拉（`load`），24 h 内不重复拉；
+ * - 白名单（`whitelist` 顶层字段）：缓存 TTL 6 h，App 启动 / 回到前台 / 每次选源读取缓存时
+ *   若过期就**非阻塞后台刷新**（同一时刻只允许一个刷新）；`load()` 失败路径照旧立即刷新、不受 TTL 限制；
+ * - 撤销/回滚承诺：白名单清单发布/撤销后，最迟 6 小时且下一次启动/回到前台/选源时生效；
+ *   离线或刷新失败时继续用旧清单（条目 `verified_at` 超 30 天 App 侧丢弃）。
  *
  * - 通道：gh-proxy → gcore.jsdelivr → testingcf.jsdelivr（跳过 api.github.com）；
  * - 单请求 8 s、总预算 20 s、失败不重试多轮；
@@ -102,15 +109,28 @@ internal class CmsSourcesLoader(
         /** 24 h 内不重复拉 */
         const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L
 
+        /** 白名单缓存 TTL：6 小时（sources 清单 TTL 仍 24 小时） */
+        const val WHITELIST_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
+
         /** 请求路径上最多等这么久；超时后后台继续拉，不拖慢搜索 */
         const val IN_PATH_GRACE_MS = 3_000L
 
         /** 拉取失败后的进程内退避：别让每个失败请求都去试三条通道 */
         const val FAILURE_BACKOFF_MS = 10 * 60 * 1000L
+
+        /** 后台刷新用的 modeTag（只为日志；不针对某个源） */
+        private const val REFRESH_MODE_TAG = "all"
     }
 
     @Volatile
     private var lastAttemptAtMs = 0L
+
+    /** 后台刷新专用的退避时间（与 load 的 lastAttemptAtMs 分开，避免后台刷新挡住 load 的立即刷新） */
+    @Volatile
+    private var lastBackgroundAttemptAtMs = 0L
+
+    /** 同一时刻只允许一个后台刷新 */
+    private val refreshing = AtomicBoolean(false)
 
     /** 进程内已解析的清单：详情页每次请求都会问一次候选域名，别每次都读文件+解析 */
     @Volatile
@@ -124,6 +144,55 @@ internal class CmsSourcesLoader(
         manifest()?.domainsOf(modeTag).orEmpty()
 
     /**
+     * 当前白名单域名（2.1.1 / 11）：只读本地缓存/memo，不发网络；
+     * 若白名单缓存已过期（6 h），**非阻塞**触发一次后台刷新（下一次读取/启动/回到前台时生效）。
+     */
+    fun cachedWhitelistDomains(modeTag: String): List<String> {
+        refreshIfWhitelistStale()
+        return cachedWhitelistNoRefresh(modeTag)
+    }
+
+    /** 启动 / 回到前台调用：清单（24 h）过期就后台刷新 */
+    fun refreshIfStale() {
+        if (isFresh()) return
+        launchBackgroundRefreshIfNeeded()
+    }
+
+    /** 启动 / 回到前台 / 选源读取白名单时调用：白名单缓存（6 h）过期就后台刷新 */
+    fun refreshIfWhitelistStale() {
+        if (isWhitelistFresh()) return
+        launchBackgroundRefreshIfNeeded()
+    }
+
+    private fun cachedWhitelistNoRefresh(modeTag: String): List<String> =
+        manifest()?.whitelistDomainsOf(modeTag, now()).orEmpty()
+
+    private fun cachedAll(modeTag: String): List<String> =
+        (cachedDomains(modeTag) + cachedWhitelistNoRefresh(modeTag)).distinct()
+
+    private fun isWhitelistFresh(): Boolean {
+        val fetchedAt = cache.readFetchedAtMs()
+        return fetchedAt > 0 && now() - fetchedAt < WHITELIST_CACHE_TTL_MS
+    }
+
+    private fun launchBackgroundRefreshIfNeeded() {
+        if (now() - lastBackgroundAttemptAtMs < FAILURE_BACKOFF_MS) return
+        if (!refreshing.compareAndSet(false, true)) return
+        lastBackgroundAttemptAtMs = now()
+        scope.launch {
+            try {
+                pull(REFRESH_MODE_TAG)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                log("CMS sources refresh crashed: ${t.javaClass.simpleName}: ${t.message.orEmpty().take(80)}")
+            } finally {
+                refreshing.set(false)
+            }
+        }
+    }
+
+    /**
      * 内置候选全挂后才调用。24 h 内直接返回缓存；否则按通道拉一次，
      * 最多等 [graceMs]（默认 3 s），拉到了就用新域名，拉不到就回退缓存（可能为空）。
      *
@@ -131,10 +200,11 @@ internal class CmsSourcesLoader(
      * 拉取任务在应用级作用域继续跑，成功后会写缓存，下次请求直接用。
      */
     suspend fun load(modeTag: String, graceMs: Long = IN_PATH_GRACE_MS): List<String> {
-        val cached = cachedDomains(modeTag)
+        val cached = cachedAll(modeTag)
         if (isFresh()) return cached
         if (now() - lastAttemptAtMs < FAILURE_BACKOFF_MS) return cached
         lastAttemptAtMs = now()
+        refreshing.set(true)
         // 拉取跑在应用级作用域：grace 到点后没人 await，异常必须在这里兜住并留日志，
         // 否则 SupervisorJob 会把非取消异常静默吞掉（2026-10-23 审查 should-fix）。
         val job = scope.async {
@@ -145,6 +215,8 @@ internal class CmsSourcesLoader(
             } catch (e: Throwable) {
                 log("CMS sources pull crashed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)}")
                 emptyList()
+            } finally {
+                refreshing.set(false)
             }
         }
         val result = withTimeoutOrNull(graceMs) { job.await() }
@@ -207,9 +279,11 @@ internal class CmsSourcesLoader(
                 }
                 cache.write(body, startedAt)
                 remember(manifest)
-                val domains = manifest.domainsOf(modeTag)
+                val domains = (manifest.domainsOf(modeTag) +
+                    manifest.whitelistDomainsOf(modeTag, now())).distinct()
                 log(
-                    "CMS sources ok mode=$modeTag channel=$channel domains=${domains.size} " +
+                    "CMS sources ok mode=$modeTag channel=$channel domains=${manifest.domainsOf(modeTag).size} " +
+                        "whitelist=${manifest.whitelistDomainsOf(modeTag, now()).size} " +
                         "updated_at=${manifest.updatedAt}",
                 )
                 return@withTimeoutOrNull domains
@@ -227,4 +301,5 @@ internal class CmsSourcesLoader(
         }
         return result
     }
+
 }

@@ -22,6 +22,7 @@ import com.lanlinju.animius.presentation.navigation.AnimeNavHost
 import com.lanlinju.animius.presentation.navigation.Screen
 import com.lanlinju.animius.presentation.screen.crash.CrashActivity
 import com.lanlinju.animius.presentation.theme.AnimeTheme
+import com.lanlinju.animius.data.remote.parse.CmsSource
 import com.lanlinju.animius.util.SourceHolder
 import com.lanlinju.animius.util.getCrashLogInfo
 import com.lanlinju.animius.util.log
@@ -48,6 +49,13 @@ class MainActivity : ComponentActivity() {
                 App()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 2.1.1 / 11：回到前台时检查远程清单/白名单缓存（6 h TTL），过期才非阻塞后台刷新
+        runCatching { CmsSource.sharedSourcesLoader.refreshIfWhitelistStale() }
+            .onFailure { "回到前台刷新远程清单失败: $it".log("BehaviorTrace") }
     }
 
     private fun setGlobalExceptionHandler() {
@@ -148,5 +156,4 @@ private fun App(modifier: Modifier = Modifier) {
         },
     )
 }
-
 

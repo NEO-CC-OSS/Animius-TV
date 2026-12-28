@@ -3,6 +3,9 @@ package com.lanlinju.animius.data.repository
 import com.lanlinju.animius.data.remote.api.AnimeApi
 import com.lanlinju.animius.data.remote.dto.AnimeBean
 import com.lanlinju.animius.data.remote.dto.AnimeDetailBean
+import com.lanlinju.animius.application.AnimeApplication
+import com.lanlinju.animius.data.remote.parse.CmsDomainPolicy
+import com.lanlinju.animius.data.remote.parse.CmsSource
 import com.lanlinju.animius.domain.matching.EpisodeNumber
 import com.lanlinju.animius.domain.matching.RankedCandidate
 import com.lanlinju.animius.domain.matching.SearchQueries
@@ -18,6 +21,9 @@ import com.lanlinju.animius.util.SourceHealthStore
 import com.lanlinju.animius.util.SourceMode
 import com.lanlinju.animius.util.SourceRiskMemory
 import com.lanlinju.animius.util.SourceRiskSignal
+import com.lanlinju.animius.util.FavouriteIdentity
+import com.lanlinju.animius.util.SourceHolder
+import com.lanlinju.animius.util.preferences
 import com.lanlinju.animius.util.log
 import java.util.Collections
 import java.time.Instant
@@ -192,6 +198,30 @@ class SourceResolver @Inject constructor(
         matchStore.remove(cacheKey(metadataId, title))
     }
 
+    /**
+     * 2.1.1 / 11（QA must-fix）：缓存快速路径使用前校验域名仍在「当前允许候选集合」——
+     * 内置候选 + 用户自定义 + 远程 `sources` + 当前白名单。白名单被撤后，旧 `SourceMatch`
+     * 指向的域名不在集合里 → 不走缓存快速路径、按普通解析（不批量删表，避免误删用户自定义域名）。
+     * 非采集源（Silisili 等）与取不出域名的地址不受此校验影响。
+     * `internal var` 只为 JVM 单测注入假校验（生产用默认实现）。
+     */
+    internal var cachedMatchAllowed: (SourceMatch) -> Boolean = { defaultCachedMatchAllowed(it) }
+
+    private fun defaultCachedMatchAllowed(match: SourceMatch): Boolean {
+        if (!FavouriteIdentity.isCms(match.mode)) return true
+        val origin = CmsDomainPolicy.originOf(match.detailUrl) ?: return true
+        val source = runCatching { SourceHolder.getSource(match.mode) }.getOrNull() as? CmsSource ?: return true
+        val user = runCatching {
+            AnimeApplication.getInstance().preferences.getString(source.KEY_SOURCE_DOMAIN, null)
+        }.getOrNull()
+        val remote = runCatching {
+            val loader = CmsSource.sharedSourcesLoader
+            loader.cachedDomains(match.mode.name) + loader.cachedWhitelistDomains(match.mode.name)
+        }.getOrDefault(emptyList())
+        val allowed = source.CANDIDATE_DOMAINS + listOfNotNull(user) + remote
+        return CmsDomainPolicy.isOriginAllowed(origin, allowed)
+    }
+
     /** 换源/播放成功后记住可用源，下次进入直接命中 */
     fun remember(
         metadataId: Long,
@@ -261,10 +291,16 @@ class SourceResolver @Inject constructor(
         val attempts = mutableListOf<SourceAttemptFailure>()
 
         // 1) 先试 7 天内的解析缓存：只跳过搜索，详情仍要重新取（集数会更新）
-        val cached = matchStore.get(key, now)
+        var cached = matchStore.get(key, now)
         if (cached != null && !cached.mode.selectable) {
             // 旧版本缓存里可能还有已停用源（如 Agedm），直接丢弃，避免继续命中坏源
             matchStore.remove(key)
+            cached = null
+        }
+        if (cached != null && cached.mode.selectable && cached.mode !in exclude && !cachedMatchAllowed(cached)) {
+            // 2.1.1 / 11：域名已不在当前允许候选集合（如白名单被撤）→ 丢弃该条缓存，按普通解析
+            matchStore.remove(key)
+            cached = null
         }
         if (cached != null && cached.mode.selectable && cached.mode !in exclude) {
             val fromCache = try {
@@ -397,10 +433,16 @@ class SourceResolver @Inject constructor(
 
         // 1) 缓存条目：只作为「缓存快速路径」的候选；缓存源不健康（风控/普通冷却/快速路径跳过）
         //    或不存在时，全部候选按健康度错峰（缓存条目仍在普通候选里）。
-        val cached = matchStore.get(key, now)
+        var cached = matchStore.get(key, now)
         if (cached != null && !cached.mode.selectable) {
             // 旧版本缓存里可能还有已停用源（如 Agedm），直接丢弃，避免继续命中坏源
             matchStore.remove(key)
+            cached = null
+        }
+        if (cached != null && cached.mode.selectable && cached.mode !in exclude && !cachedMatchAllowed(cached)) {
+            // 2.1.1 / 11：白名单被撤后不再用指向被撤域名的缓存快速路径
+            matchStore.remove(key)
+            cached = null
         }
         val cacheMatch = cached?.takeIf { it.mode.selectable && it.mode !in exclude }
         val fastPathCache = cacheMatch?.takeIf {

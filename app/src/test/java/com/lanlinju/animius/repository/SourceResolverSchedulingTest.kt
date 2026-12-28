@@ -571,6 +571,59 @@ class SourceResolverSchedulingTest {
         assertEquals(listOf(SourceMode.Bf), result.attempts.map { it.mode })
         assertTrue("不可用也不能去别的源：${api.searchCalls}", api.searchCalls.all { it.first == SourceMode.Bf })
     }
+    // ------------------------------------------------------------------ 2.1.1 / 11：缓存域名允许集合校验
+
+    @Test
+    fun `cached entry pointing to a revoked domain is not used and resolution falls back to search`() = runBlocking {
+        val health = SourceHealthStore(schedule)
+        val store = FakeStore().apply { cache(SourceMode.Silisili, "https://cached/1") }
+        val api = FakeApi(
+            search = { _, _ -> emptyList() },
+            detail = { _, url ->
+                if (url == "https://cached/1") detailBean("测试番", "第01集" to "ep1")
+                else throw IllegalStateException("unexpected detail $url")
+            },
+        )
+        val resolver = SourceResolver(api, store, health)
+        resolver.cachedMatchAllowed = { false } // 模拟白名单被撤：该缓存域名不在允许集合
+        val result = resolver.resolveConcurrent(
+            title = "测试番",
+            metadataId = 42,
+            currentMode = SourceMode.Lz,
+            now = now,
+            deadlineMillis = deadline(),
+        )
+        assertTrue(result is SourceResolveResult.Failure)
+        assertTrue("被撤域名的缓存快速路径不应再请求它", api.detailCalls.isEmpty())
+        assertTrue("应回退到按标题搜索", api.searchCalls.isNotEmpty())
+        assertTrue("不在允许集合的缓存条目被移除", store.map.isEmpty())
+    }
+
+    @Test
+    fun `cached entry still used when its domain is allowed`() = runBlocking {
+        val health = SourceHealthStore(schedule)
+        val store = FakeStore().apply { cache(SourceMode.Silisili, "https://cached/1") }
+        val api = FakeApi(
+            search = { _, _ -> emptyList() },
+            detail = { _, url ->
+                if (url == "https://cached/1") detailBean("测试番", "第01集" to "ep1")
+                else throw IllegalStateException("unexpected detail $url")
+            },
+        )
+        val resolver = SourceResolver(api, store, health)
+        resolver.cachedMatchAllowed = { true } // 用户自定义域名 / 内置域名 / 仍在白名单
+        val result = resolver.resolveConcurrent(
+            title = "测试番",
+            metadataId = 42,
+            currentMode = SourceMode.Lz,
+            now = now,
+            deadlineMillis = deadline(),
+        )
+        assertTrue(result is SourceResolveResult.Success)
+        result as SourceResolveResult.Success
+        assertTrue("允许的缓存域名仍走快速路径", result.fromCache)
+        assertTrue(api.searchCalls.isEmpty())
+    }
     // ------------------------------------------------------------------ fakes
 
     private fun FakeStore.cache(mode: SourceMode, url: String) {

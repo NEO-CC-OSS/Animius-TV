@@ -5,6 +5,7 @@ import android.content.Context
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import com.lanlinju.animius.data.remote.parse.CmsSource
 import com.lanlinju.animius.util.TlsChainFix
 import com.lanlinju.animius.util.log
 import dagger.hilt.android.HiltAndroidApp
@@ -22,6 +23,10 @@ class AnimeApplication : Application(), ImageLoaderFactory {
         _instance = this
 
         installDefaultTlsFactory()
+
+        // 2.1.1 / 11：启动时后台刷新远程清单 / 白名单（缓存过期才发请求，不阻塞启动；撤销最迟 6 h 生效）
+        runCatching { CmsSource.sharedSourcesLoader.refreshIfWhitelistStale() }
+            .onFailure { "启动刷新远程清单失败: $it".log("BehaviorTrace") }
     }
 
     /**

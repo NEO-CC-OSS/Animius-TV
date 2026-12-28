@@ -1,0 +1,47 @@
+{
+  "note": "2.1.1 / 11 共享匹配测试向量：Kotlin MatchingVectorsTest 与 tools/tvbox_pool_audit.py --self-check 各跑一遍，必须一致",
+  "title_season": [
+    {"target": "葬送的芙莉莲", "candidate": "葬送的芙莉莲", "accept": true},
+    {"target": "葬送的芙莉莲 第二季", "candidate": "葬送的芙莉莲 第二季", "accept": true},
+    {"target": "葬送的芙莉莲 第二季", "candidate": "葬送的芙莉莲", "accept": false},
+    {"target": "葬送的芙莉莲", "candidate": "葬送的芙莉莲 第二季", "accept": false},
+    {"target": "葬送的芙莉莲 第一季", "candidate": "葬送的芙莉莲", "accept": true},
+    {"target": "某番 Season 2", "candidate": "某番 第二季", "accept": true},
+    {"target": "某番 S2", "candidate": "某番 Season 2", "accept": true},
+    {"target": "某番 最终季", "candidate": "某番 最终季", "accept": true},
+    {"target": "某番 最终季", "candidate": "某番", "accept": false},
+    {"target": "某番 剧场版", "candidate": "某番", "accept": false},
+    {"target": "某番", "candidate": "某番 剧场版", "accept": false},
+    {"target": "某番 剧场版", "candidate": "某番 剧场版", "accept": true},
+    {"target": "某番", "candidate": "某番 第一季", "accept": true},
+    {"target": "某番 第二季", "candidate": "某番 第三季", "accept": false},
+    {"target": "超电磁炮", "candidate": "超电磁炮T", "accept": false},
+    {"target": "超电磁炮T", "candidate": "超电磁炮", "accept": false},
+    {"target": "某番", "candidate": "某番 01-12 全集", "accept": false},
+    {"target": "某番(2024)", "candidate": "某番(2024)", "accept": true},
+    {"target": "某番", "candidate": "某番(2023)", "accept": true}
+  ],
+  "junk": [
+    {"target": "某番", "candidate": "某番 解说", "accept": false},
+    {"target": "某番", "candidate": "某番 合集", "accept": false},
+    {"target": "某番 剧场版", "candidate": "某番 剧场版", "accept": true},
+    {"target": "某番", "candidate": "某番", "accept": true}
+  ],
+  "episode_names": [
+    {"name": "same numbered episodes", "reference": ["第01集", "第02集", "第03集"], "candidate": ["第1集", "第2集", "第3集"], "ongoing": false, "accept": true},
+    {"name": "ep prefix matches e prefix", "reference": ["EP01", "EP02"], "candidate": ["E1", "E2"], "ongoing": false, "accept": true},
+    {"name": "leading numbers with leading zeros", "reference": ["01", "02", "03"], "candidate": ["1", "2", "3"], "ongoing": false, "accept": true},
+    {"name": "completed with fewer episodes is rejected", "reference": ["第01集", "第02集", "第03集"], "candidate": ["第01集", "第02集"], "ongoing": false, "accept": false},
+    {"name": "ongoing may miss one trailing episode", "reference": ["第01集", "第02集", "第03集"], "candidate": ["第01集", "第02集"], "ongoing": true, "accept": true},
+    {"name": "ongoing may miss two trailing episodes", "reference": ["第01集", "第02集", "第03集"], "candidate": ["第01集"], "ongoing": true, "accept": true},
+    {"name": "ongoing may not miss three trailing episodes", "reference": ["第01集", "第02集", "第03集", "第04集"], "candidate": ["第01集"], "ongoing": true, "accept": false},
+    {"name": "one side with numbers and other without is rejected", "reference": ["第01集", "第02集"], "candidate": ["上", "下"], "ongoing": false, "accept": false},
+    {"name": "plain names equal", "reference": ["上", "下"], "candidate": ["上", "下"], "ongoing": false, "accept": true},
+    {"name": "plain names differ", "reference": ["上", "下"], "candidate": ["上", "中"], "ongoing": false, "accept": false},
+    {"name": "plain names ongoing may miss trailing", "reference": ["上", "下"], "candidate": ["上"], "ongoing": true, "accept": true},
+    {"name": "numbers not starting from one are rejected", "reference": ["第02集", "第03集"], "candidate": ["第02集", "第03集"], "ongoing": false, "accept": false},
+    {"name": "full width digits and spaces are normalized", "reference": ["第０１集", "第０２集"], "candidate": [" 第01集 ", "第02集"], "ongoing": false, "accept": true},
+    {"name": "case and whitespace are normalized", "reference": [" EP01 "], "candidate": ["ep01"], "ongoing": false, "accept": true},
+    {"name": "empty candidate is rejected", "reference": ["第01集"], "candidate": [], "ongoing": true, "accept": false}
+  ]
+}

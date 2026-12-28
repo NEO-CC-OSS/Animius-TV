@@ -164,10 +164,14 @@ abstract class CmsSource : AnimeSource {
         // 超时时 failover 内部的 tried 列表拿不到，这里自己记一份，保证文案能带「已尝试哪些域名」
         val tried = Collections.synchronizedList(mutableListOf<String>())
         val preferredAtStart = domainMemory.preferred()
+        // 2.1.1 / 11：白名单域名（TVBox type=1 源池体检后的同内容镜像）追加在内置候选之后进首轮候选；
+        // 只读本地缓存（缓存过期会在后台刷新，不阻塞本次请求）；白名单为空/拉不到 → 就是内置候选。
+        // 顺序：上次成功 → 用户自定义 → 内置（原顺序）→ 白名单；之后照旧过 orderCandidates 与 07 错峰/冷却。
+        val whitelist = sharedSourcesLoader.cachedWhitelistDomains(modeTag)
         val candidates = CmsDomainPolicy.firstRoundCandidates(
             current = preferredAtStart.orEmpty(),
             userDomain = userDomainOrNull(),
-            builtIn = CANDIDATE_DOMAINS,
+            builtIn = CANDIDATE_DOMAINS + whitelist,
         )
         // 2.1.1 / 07 地址级冷却：健康地址在前（保持原顺序）→ 普通冷却 → 风控；不剔除任何地址
         val ordered = domainMemory.orderCandidates(candidates)
@@ -221,7 +225,9 @@ abstract class CmsSource : AnimeSource {
         "CMS domain fallback mode=$modeTag try=${tried.size} pull=${CmsSourcesManifest.FILE_NAME}"
             .log("BehaviorTrace")
         val domains = sharedSourcesLoader.load(modeTag)
-        val extra = domains.filterNot { it in tried }
+        // 2.1.1 / 11（QA must-fix）：额外批次也要过地址级健康排序；延迟由 failover 对额外批次
+        // 不再给 index=0 无条件 0 延迟（见 CmsDomainFailover 的 indexOffset）。
+        val extra = domainMemory.orderCandidates(domains.filterNot { it in tried })
         if (extra.isNotEmpty()) {
             "CMS domain fallback mode=$modeTag try=${tried.size} extra=${extra.size}"
                 .log("BehaviorTrace")

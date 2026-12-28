@@ -86,6 +86,16 @@ internal object CmsDomainPolicy {
     fun canonical(domain: String): String = domain.trim().trimEnd('/')
 
     /**
+     * 2.1.1 / 11：某个缓存域名的 origin 是否仍在「当前允许候选集合」里
+     * （内置 + 用户自定义 + 远程 sources + 当前白名单）。比较忽略大小写与尾斜杠。
+     */
+    fun isOriginAllowed(origin: String, allowedDomains: Collection<String>): Boolean {
+        val normalizedOrigin = canonical(origin).lowercase()
+        if (normalizedOrigin.isEmpty()) return false
+        return allowedDomains.any { canonical(it).lowercase() == normalizedOrigin }
+    }
+
+    /**
      * 校验远程清单里的域名条目（用户自定义域名不走这里）：
      * 必须 `https://`、host 为合法域名或 IPv4、长度合理、不带路径/端口/用户信息。
      * 返回归一化后的地址（无尾斜杠）；不合法返回 null（调用方丢弃该条目）。

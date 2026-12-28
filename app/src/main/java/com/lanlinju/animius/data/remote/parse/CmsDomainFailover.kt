@@ -95,7 +95,7 @@ internal class CmsDomainFailover(
 
         fun snapshotTried(): List<String> = synchronized(tried) { tried.toList() }
 
-        suspend fun attempt(candidates: List<String>, limit: Int): Outcome? {
+        suspend fun attempt(candidates: List<String>, limit: Int, indexOffset: Int = 0): Outcome? {
             val already = snapshotTried().toSet()
             val unique = candidates
                 .map { CmsDomainPolicy.canonical(it) }
@@ -116,6 +116,7 @@ internal class CmsDomainFailover(
                     onDomainFailure(domain, error, SourceRiskSignal.isRiskControlError(error))
                 },
                 delayFor = delayFor,
+                indexOffset = indexOffset,
             )
             return success?.let { Outcome(it.body.orEmpty(), it.domain, snapshotTried()) }
         }
@@ -139,7 +140,9 @@ internal class CmsDomainFailover(
             emptyList()
         }
         if (extra.isNotEmpty()) {
-            attempt(extra, maxFallbackCandidates)?.let { return it }
+            // 2.1.1 / 11（QA must-fix）：额外批次的 index 从 1 起，不能给 index=0 无条件 0 延迟——
+            // 一个刚被 403/超时冷却的白名单域名，作为额外批次第一个也会按 07 延迟（普通 1.5 s / 风控 3 s）。
+            attempt(extra, maxFallbackCandidates, indexOffset = 1)?.let { return it }
         }
 
         val snapshot = synchronized(allFailures) { allFailures.toList() }
@@ -161,11 +164,12 @@ internal class CmsDomainFailover(
         record: (String) -> Unit,
         onFailure: (domain: String, error: Throwable) -> Unit,
         delayFor: (index: Int, domain: String) -> Long,
+        indexOffset: Int = 0,
     ): Attempt? = coroutineScope {
         val results = Channel<Attempt>(Channel.UNLIMITED)
         val jobs = batch.mapIndexed { index, domain ->
             launch(Dispatchers.IO) {
-                val delayMs = delayFor(index, domain)
+                val delayMs = delayFor(indexOffset + index, domain)
                 if (delayMs > 0) delay(delayMs)
                 record(domain)
                 val startedAt = System.currentTimeMillis()

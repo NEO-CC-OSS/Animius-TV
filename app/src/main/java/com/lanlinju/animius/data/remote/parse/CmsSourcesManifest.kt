@@ -1,6 +1,7 @@
 package com.lanlinju.animius.data.remote.parse
 
 import com.lanlinju.animius.data.remote.bangumi.MetadataCoverUrls
+import java.time.Instant
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +19,17 @@ import kotlinx.serialization.json.contentOrNull
  * ```
  * `sources` 的 key 就是 App 的 `modeTag` 原样大小写（Lz/Bf/Md）。
  *
+ * 2.1.1 / 11 起可带**可选顶层 `whitelist` 数组**（TVBox type=1 源池经我们体检后的镜像域名）：
+ * ```json
+ * {"schema":1,"updated_at":"...","sources":{...},
+ *  "whitelist":[{"domain":"https://mirror.example/","source":"Lz","verified_at":"2026-12-29T00:00:00Z",
+ *                "config":"Lightconer/tvbox-ysc-config/output/4k.json"}]}
+ * ```
+ * - 每条**只挂一个源**（单值 `source`：Lz/Bf/Md）；缺失/未知/数组形式一律丢弃；
+ * - 旧版 App 的解析只读 `schema`/`updated_at`/`sources`（`ignoreUnknownKeys`），会忽略 `whitelist`；
+ * - 新 App 读旧清单（无 `whitelist`）= 白名单为空；`sources` 为空但有合法 `whitelist` 时不丢整份；
+ * - `verified_at` 超过 30 天的条目 App 侧直接丢弃；每源最多取 2 个。
+ *
  * 通道集合与 [MetadataCoverUrls] 相同（同一套镜像，别自创），但**顺序有意不同**：
  * 清单是 1 KB 小文件、gh-proxy 实测最快，所以清单优先 gh-proxy；封面才是 jsDelivr 双域名竞速。
  * 顺序：gh-proxy → gcore.jsdelivr → testingcf.jsdelivr；**跳过 api.github.com**（未认证 429 不可依赖）。
@@ -25,15 +37,48 @@ import kotlinx.serialization.json.contentOrNull
 internal data class CmsSourcesManifest(
     val updatedAt: String,
     val sources: Map<String, List<String>>,
+    val whitelist: List<WhitelistEntry> = emptyList(),
 ) {
 
     fun domainsOf(modeTag: String): List<String> = sources[modeTag].orEmpty()
+
+    /**
+     * 当前对该源可用的白名单域名（2.1.1 / 11）：
+     * 只认单值 `source == modeTag`、`verified_at` 未超 30 天的条目；去重、保序、每源最多 2 个。
+     */
+    fun whitelistDomainsOf(modeTag: String, nowMs: Long = System.currentTimeMillis()): List<String> {
+        if (modeTag !in WHITELIST_SOURCES) return emptyList()
+        return whitelist.asSequence()
+            .filter { it.source == modeTag }
+            .filter { isWhitelistEntryFresh(it.verifiedAt, nowMs) }
+            .map { it.domain }
+            .distinct()
+            .take(MAX_WHITELIST_PER_SOURCE)
+            .toList()
+    }
+
+    /** 一条白名单记录（App 只用到 domain / source / verified_at；config 留痕用） */
+    data class WhitelistEntry(
+        val domain: String,
+        val source: String,
+        val verifiedAt: String,
+        val config: String = "",
+    )
 
     companion object {
         /** 认识的清单版本；不认识就整体丢弃（宁可没有，也不拿未来的格式乱试域名） */
         const val SCHEMA = 1
 
         const val FILE_NAME = "sources.json"
+
+        /** 白名单条目允许的源（与 CmsSource 子类一一对应）；每条只挂一个源 */
+        val WHITELIST_SOURCES = setOf("Lz", "Bf", "Md")
+
+        /** 每源白名单上限（2.1.1 / 11 QA 复审：每源最多 2 个，全局最多 6） */
+        const val MAX_WHITELIST_PER_SOURCE = 2
+
+        /** 白名单条目时效：`verified_at` 超过 30 天 App 侧直接丢弃 */
+        const val WHITELIST_TTL_MS = 30L * 24 * 60 * 60 * 1000
 
         /** 404 页都很短；长页面（captive portal/挑战页）不算「文件不存在」，别误记 24 h */
         private const val MAX_MISSING_BODY_LENGTH = 400
@@ -101,18 +146,52 @@ internal data class CmsSourcesManifest(
             val schema = (root["schema"] as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()
                 ?: return null
             if (schema != SCHEMA) return null
-            val sourcesNode = root["sources"] as? JsonObject ?: return null
             val sources = LinkedHashMap<String, List<String>>()
-            sourcesNode.forEach { (mode, value) ->
+            (root["sources"] as? JsonObject)?.forEach { (mode, value) ->
                 val domains = (value as? JsonObject)?.get("domains") as? JsonArray ?: return@forEach
                 val valid = domains.mapNotNull { element ->
                     CmsDomainPolicy.normalizeDomain((element as? JsonPrimitive)?.contentOrNull)
                 }.distinct()
                 if (valid.isNotEmpty()) sources[mode] = valid
             }
-            if (sources.isEmpty()) return null
+            val whitelist = parseWhitelist(root["whitelist"])
+            // 2.1.1 / 11：sources 为空但有合法 whitelist 时不丢整份；两者都空才丢弃
+            if (sources.isEmpty() && whitelist.isEmpty()) return null
             val updatedAt = (root["updated_at"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-            return CmsSourcesManifest(updatedAt, sources)
+            return CmsSourcesManifest(updatedAt, sources, whitelist)
+        }
+
+        /**
+         * 解析可选顶层 `whitelist` 数组。单条不合法只丢这一条：
+         * - `domain` 必须过 [CmsDomainPolicy.normalizeDomain]（https、纯域名）；
+         * - `source` 必须是 Lz/Bf/Md 之一的**字符串**（数组/缺失/未知都丢）；
+         * - `verified_at` 必须是可解析的 ISO-8601 时间（解析不了 = 无效条目，丢）。
+         */
+        private fun parseWhitelist(node: kotlinx.serialization.json.JsonElement?): List<WhitelistEntry> {
+            val array = node as? JsonArray ?: return emptyList()
+            val out = ArrayList<WhitelistEntry>()
+            array.forEach { element ->
+                val obj = element as? JsonObject ?: return@forEach
+                val domain = CmsDomainPolicy.normalizeDomain(
+                    (obj["domain"] as? JsonPrimitive)?.contentOrNull,
+                ) ?: return@forEach
+                val source = (obj["source"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (source !in WHITELIST_SOURCES) return@forEach
+                val verifiedAt = (obj["verified_at"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (verifiedAt.isEmpty() || runCatching { Instant.parse(verifiedAt) }.isFailure) {
+                    return@forEach
+                }
+                val config = (obj["config"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                out += WhitelistEntry(domain, source, verifiedAt, config)
+            }
+            return out
+        }
+
+        /** 条目是否还在 30 天时效内（时钟回拨导致的「未来时间」按有效处理） */
+        fun isWhitelistEntryFresh(verifiedAt: String, nowMs: Long): Boolean {
+            val at = runCatching { Instant.parse(verifiedAt.trim()).toEpochMilli() }.getOrNull() ?: return false
+            val age = nowMs - at
+            return age <= WHITELIST_TTL_MS
         }
     }
 }
