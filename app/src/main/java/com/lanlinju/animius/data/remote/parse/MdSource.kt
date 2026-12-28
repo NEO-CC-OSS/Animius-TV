@@ -10,13 +10,21 @@ import com.lanlinju.animius.util.getDefaultDomain
  *
  * 2026-12-13：`www.mdzyapi.com` 已失联（DNS 正常但 TLS 握手即断，快速失败），
  * 改用同库的百度资源 `api.apibdzy.com`（全站 5 万条，实测可用）。
+ *
+ * 2026-12-28（2.1.1 / 10 候选重排）：`api.apibdzy.com` 时好时坏（12-27 实测 DNS 正常、TCP/TLS 通，
+ * 但 HTTP 12 s 0 字节超时；12-28 又恢复）→ 主域名改回同库的 `hhzyapi.com`，`api.guangsuapi.com` 作备，
+ * `api.apibdzy.com` 降末位不删（可能恢复）。三源是同一份内容的不同站点（vod_id 各不相同），
+ * 换域名不再破坏收藏（09 起身份用元数据锚点）。
  */
 object MdSource : CmsSource() {
 
     override val CANDIDATE_DOMAINS: List<String> = listOf(
-        "https://api.apibdzy.com/",
-        // 备用（同库，2026-12-13 实测可用）
+        // 主：同库，2026-12-28 实测可用（0.76 s 200）
         "https://hhzyapi.com/",
+        // 备用（同库，2026-12-28 实测可用）
+        "https://api.guangsuapi.com/",
+        // 原主域名：时好时坏（2026-12-27 HTTP 12 s 0 字节超时 / 12-28 恢复），降末位不删
+        "https://api.apibdzy.com/",
         // 老域名：本机 TLS 握手失败，但部分网络/设备仍可连通，留作末位兜底
         "https://www.mdzyapi.com/",
     )

@@ -10,13 +10,20 @@ import com.lanlinju.animius.util.getDefaultDomain
  *
  * 2026-12-13：`bfzyapi.com` 与 `app.bfzyapi.com` 均已失联（DNS 被污染到 Facebook IP，
  * 连接超时），改用同库的光速资源 `api.guangsuapi.com`（全站 11.6 万条，实测可用）。
- * 旧域名不再保留：超时类失败不会触发顺延，留在候选里只会把一次搜索耗满 10 s 预算。
+ *
+ * 2026-12-28（2.1.1 / 10 候选重排）：`api.apibdzy.com` 时好时坏（12-27 实测 HTTP 12 s 0 字节超时），
+ * 备用改加同库的 `hhzyapi.com`（实测可用）——Bf 不再只有一个可直连域名；
+ * `api.apibdzy.com` 与老域名 `bfzyapi.com` 留末位兜底（不删，可能恢复/部分网络可达）。
+ * 06/07 起候选域名是**每次请求全试**（首选先发，其余按 500 ms/冷却延迟并发接上），
+ * 旧域名放末位只影响首包快慢、不拖满预算。
  */
 object BfSource : CmsSource() {
 
     override val CANDIDATE_DOMAINS: List<String> = listOf(
         "https://api.guangsuapi.com/",
-        // 备用（同库，2026-12-13 实测可用）
+        // 备用（同库，2026-12-28 实测可用）
+        "https://hhzyapi.com/",
+        // 原备用：时好时坏（2026-12-27 HTTP 12 s 0 字节超时），降末位不删
         "https://api.apibdzy.com/",
         // 老域名：本机 DNS 污染不可达，但部分网络/设备仍可连通，留作末位兜底
         "https://bfzyapi.com/",
