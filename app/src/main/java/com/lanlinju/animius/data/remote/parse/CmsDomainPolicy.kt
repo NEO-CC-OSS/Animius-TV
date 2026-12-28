@@ -130,4 +130,40 @@ internal object CmsDomainPolicy {
     } catch (e: Exception) {
         null
     }
+
+    /**
+     * 绝对地址的「协议 + 主机（+ 非默认端口）」，如 `https://hhzyapi.com`。
+     * 相对地址/没有主机/非 http(s) 返回 null（2.1.1 / 09：带 ids 的详情请求只能发回它自己的域名）。
+     */
+    fun originOf(url: String): String? {
+        return try {
+            val uri = URI(url.trim())
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val host = uri.host?.lowercase() ?: return null
+            if (host.isEmpty()) return null
+            val port = uri.port
+            if (port > 0) "$scheme://$host:$port" else "$scheme://$host"
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 从地址的查询参数里取 `ids`（苹果CMS 的 vod_id）；非数字/缺失返回 null。
+     * 2.1.1 / 09：详情编号只在它自己的域名有效——取出来是为了「只发回原域名」+ 核对返回的 vod_id。
+     */
+    fun idsOf(url: String): String? {
+        val noFragment = url.trim().substringBefore('#')
+        val q = noFragment.indexOf('?')
+        if (q < 0 || q == noFragment.length - 1) return null
+        for (part in noFragment.substring(q + 1).split('&')) {
+            val idx = part.indexOf('=')
+            if (idx <= 0) continue
+            if (part.substring(0, idx).trim() != "ids") continue
+            val value = part.substring(idx + 1).trim()
+            if (value.isNotEmpty() && value.all(Char::isDigit)) return value
+        }
+        return null
+    }
 }

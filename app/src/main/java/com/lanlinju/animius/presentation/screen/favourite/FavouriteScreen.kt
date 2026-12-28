@@ -39,7 +39,6 @@ import com.lanlinju.animius.presentation.component.LoadingIndicator
 import com.lanlinju.animius.presentation.component.MediaSmall
 import com.lanlinju.animius.presentation.component.SourceBadge
 import com.lanlinju.animius.presentation.component.StateHandler
-import com.lanlinju.animius.util.FavouriteIdentity
 import com.lanlinju.animius.util.SourceMode
 import com.lanlinju.animius.util.isWideScreen
 
@@ -47,6 +46,7 @@ import com.lanlinju.animius.util.isWideScreen
 @Composable
 fun FavouriteScreen(
     onNavigateToAnimeDetail: (detailUrl: String, mode: SourceMode) -> Unit,
+    onNavigateToMetadataDetail: (metadataId: Long, title: String) -> Unit = { _, _ -> },
 ) {
     val favouriteViewModel: FavouriteViewModel = hiltViewModel()
     val availableDataList = favouriteViewModel.favouriteList.collectAsState()
@@ -98,15 +98,14 @@ fun FavouriteScreen(
                                     image = anime.imgUrl,
                                     label = anime.title,
                                     onClick = {
-                                        // 用「源 + 番剧编号」直接构造规范请求地址，不依赖收藏里存的旧域名
-                                        onNavigateToAnimeDetail(
-                                            FavouriteIdentity.requestTarget(
-                                                mode = anime.sourceMode,
-                                                canonicalKey = anime.canonicalKey,
-                                                storedDetailUrl = anime.detailUrl,
-                                            ),
-                                            anime.sourceMode
-                                        )
+                                        // 2.1.1 / 09：身份不再含 vod_id（换域名会变）——
+                                        // 有元数据 id 就走元数据入口（按标题重新选源，跨域名/跨站点都能打开）；
+                                        // 没有元数据 id（标题锚）才退回收藏里保存的上次可用地址。
+                                        if (anime.metadataId > 0) {
+                                            onNavigateToMetadataDetail(anime.metadataId, anime.title)
+                                        } else {
+                                            onNavigateToAnimeDetail(anime.detailUrl, anime.sourceMode)
+                                        }
                                     },
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)

@@ -80,7 +80,7 @@ class FavouriteDaoTest {
     @kotlin.jvm.Throws(Exception::class)
     fun daoCheckFavourite_returnsNullFromDB() = runBlocking {
         val favourite = favouriteDao.checkFavouriteByCanonicalKey(
-            FavouriteIdentity.canonicalKey(SourceMode.Skr, "/video3")
+            FavouriteIdentity.canonicalKey(SourceMode.Skr, 0, "不存在的番")
         ).first()
         assertNull(favourite)
     }
@@ -94,18 +94,16 @@ class FavouriteDaoTest {
     }
 
     @Test
-    fun daoCheckFavourite_sameCmsIdDifferentDomainsIsSameIdentity() = runBlocking {
+    fun daoCheckFavourite_sameTitleDifferentCmsDomainsIsSameIdentity() = runBlocking {
         val a = FavouriteEntity(
             title = "战车椅子",
-            detailUrl = "https://a.example/api.php/provide/vod/?ac=detail&ids=123",
+            detailUrl = "https://a.example/api.php/provide/vod/?ac=detail&ids=180183",
             imgUrl = "",
             source = SourceMode.Lz.name,
         )
         favouriteDao.insertFavourite(a)
-        val same = FavouriteIdentity.canonicalKey(
-            SourceMode.Lz,
-            "https://b.example/api.php/provide/vod/?ac=detail&ids=123",
-        )
+        val same = FavouriteIdentity.canonicalKey(SourceMode.Lz, 0, "战车椅子")
+        assertEquals("Lz|t:战车椅子|s1", same)
         assertNotNull(favouriteDao.checkFavouriteByCanonicalKey(same).first())
         assertEquals(a.canonicalKey, same)
     }

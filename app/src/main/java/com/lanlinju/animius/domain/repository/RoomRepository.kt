@@ -12,8 +12,20 @@ interface RoomRepository {
 
     suspend fun addOrRemoveFavourite(favourite: Favourite)
 
-    /** 按规范身份（源 + 番剧编号）查是否已收藏；detailUrl 不参与判定 */
+    /** 按规范身份（源 + 作品锚点，2.1.1 / 09）查是否已收藏；detailUrl 不参与判定 */
     suspend fun checkFavourite(canonicalKey: String): Flow<Boolean>
+
+    /** 多键观察心形（2.1.1 / 09「读时双查」：元数据锚键 + 标题锚键任一命中即已收藏） */
+    suspend fun checkFavouriteAny(keys: List<String>): Flow<Boolean>
+
+    /**
+     * 解析收藏的真实 key（2.1.1 / 09）：先按 [key] 精确查；没命中时按「同源 + 标题锚」找一条
+     * （纯源站入口存的标题锚 ↔ 元数据入口算出的元数据锚互相认）。找不到返回 null。
+     */
+    suspend fun resolveFavouriteKey(key: String, titles: List<String>): String?
+
+    /** 锚点升级：把标题锚那行改成更稳的元数据锚（`<MODE>|m:<id>`）并写回 metadata_id */
+    suspend fun promoteFavouriteKey(oldKey: String, newKey: String, metadataId: Long)
 
     /** 按规范身份删除收藏 */
     suspend fun removeFavourite(canonicalKey: String)

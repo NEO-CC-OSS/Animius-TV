@@ -162,6 +162,12 @@ class GetAnimeDetailUseCaseTest {
 
         override suspend fun checkFavourite(canonicalKey: String): Flow<Boolean> = flowOf(false)
 
+        override suspend fun checkFavouriteAny(keys: List<String>): Flow<Boolean> = flowOf(false)
+
+        override suspend fun resolveFavouriteKey(key: String, titles: List<String>): String? = null
+
+        override suspend fun promoteFavouriteKey(oldKey: String, newKey: String, metadataId: Long) = Unit
+
         override suspend fun removeFavourite(canonicalKey: String) = error("unused")
 
         override suspend fun updateFavouriteDetailUrl(canonicalKey: String, detailUrl: String) = error("unused")

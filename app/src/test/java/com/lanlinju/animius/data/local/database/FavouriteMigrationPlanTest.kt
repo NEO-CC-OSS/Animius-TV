@@ -139,4 +139,91 @@ class FavouriteMigrationPlanTest {
         assertEquals(2, merged.size)
         assertTrue(merged.all { it.canonicalKey.isNotBlank() })
     }
+
+    // ------------------------------------------------------------ 2.1.1 / 09：4→5 迁移到「标题锚」
+
+    @Test
+    fun `anchor migration merges the same work from different domains into a title anchor key`() {
+        val merged = FavouriteMigrationPlan.migrateToAnchors(
+            listOf(
+                row(
+                    id = 1,
+                    detailUrl = "https://a.example.com/api.php/provide/vod/?ac=detail&ids=180183",
+                    createdAt = 100,
+                    title = "战车椅子",
+                    img = "old-img",
+                ),
+                row(
+                    id = 2,
+                    detailUrl = "https://b.example.com/api.php/provide/vod/?ac=detail&ids=220269",
+                    createdAt = 200,
+                    title = "战车椅子",
+                    img = "new-img",
+                ),
+            )
+        )
+        assertEquals(1, merged.size)
+        val item = merged.single()
+        assertEquals("Lz|t:战车椅子|s1", item.canonicalKey) // 两个域名 = 不同 vod_id，但同源同标题 → 合并成一条
+        assertEquals(100, item.createdAt)
+        assertEquals("new-img", item.imgUrl)
+        assertEquals(0, item.metadataId) // 旧数据没有元数据 id
+        assertEquals(1, item.favouriteId)
+    }
+
+    @Test
+    fun `anchor migration merges titles that only differ by spacing or punctuation`() {
+        val merged = FavouriteMigrationPlan.migrateToAnchors(
+            listOf(
+                row(1, "https://a.example/api.php/provide/vod/?ac=detail&ids=1", 100, title = "战车椅子"),
+                row(2, "https://b.example/api.php/provide/vod/?ac=detail&ids=2", 200, title = " 战车椅子！"),
+            )
+        )
+        assertEquals(1, merged.size)
+        assertEquals("Lz|t:战车椅子|s1", merged.single().canonicalKey)
+    }
+
+    @Test
+    fun `anchor migration keeps different works and different sources apart`() {
+        val merged = FavouriteMigrationPlan.migrateToAnchors(
+            listOf(
+                row(1, "https://a.example/api.php/provide/vod/?ac=detail&ids=1", 100, title = "作品一"),
+                row(2, "https://a.example/api.php/provide/vod/?ac=detail&ids=2", 200, title = "作品二"),
+                row(3, "https://a.example/api.php/provide/vod/?ac=detail&ids=3", 300, title = "作品一", source = SourceMode.Bf),
+            )
+        )
+        assertEquals(3, merged.size)
+        assertEquals(
+            setOf("Lz|t:作品一|s1", "Lz|t:作品二|s1", "Bf|t:作品一|s1"),
+            merged.map { it.canonicalKey }.toSet(),
+        )
+    }
+
+    @Test
+    fun `anchor migration keeps seasons apart`() {
+        val merged = FavouriteMigrationPlan.migrateToAnchors(
+            listOf(
+                row(1, "https://a.example/api.php/provide/vod/?ac=detail&ids=1", 100, title = "葬送的芙莉莲 第一季"),
+                row(2, "https://a.example/api.php/provide/vod/?ac=detail&ids=2", 200, title = "葬送的芙莉莲 第二季"),
+            )
+        )
+        assertEquals(2, merged.size)
+        assertEquals(
+            setOf("Lz|t:葬送的芙莉莲|s1", "Lz|t:葬送的芙莉莲|s2"),
+            merged.map { it.canonicalKey }.toSet(),
+        )
+    }
+
+    @Test
+    fun `titles that normalize to nothing get a unique fallback anchor`() {
+        val merged = FavouriteMigrationPlan.migrateToAnchors(
+            listOf(
+                row(1, "https://a.example/api.php/provide/vod/?ac=detail&ids=1", 100, title = "！！！"),
+                row(2, "https://a.example/api.php/provide/vod/?ac=detail&ids=2", 200, title = "？？？"),
+            )
+        )
+        assertEquals(2, merged.size)
+        assertEquals(setOf("Lz|u:1", "Lz|u:2"), merged.map { it.canonicalKey }.toSet())
+        assertTrue(merged.all { it.canonicalKey.isNotBlank() })
+    }
 }

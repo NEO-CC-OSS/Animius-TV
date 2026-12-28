@@ -475,6 +475,52 @@ class SourceResolverSchedulingTest {
             )
         }
 
+    // ------------------------------------------------------------------ 2.1.1 / 09 P1：缓存按 ids 取详情也要校验标题
+
+    @Test
+    fun `cached detail of a different work is rejected and falls back to title search`() = runBlocking {
+        val health = SourceHealthStore(schedule)
+        val store = FakeStore().apply { cache(SourceMode.Silisili, "https://cached/1") }
+        val api = FakeApi(
+            search = { _, _ -> emptyList() },
+            detail = { _, url ->
+                if (url == "https://cached/1") detailBean("另一部番", "第01集" to "ep1")
+                else throw IllegalStateException("unexpected detail $url")
+            },
+        )
+        val result = SourceResolver(api, store, health).resolveConcurrent(
+            title = "测试番",
+            metadataId = 42,
+            currentMode = SourceMode.Lz,
+            now = now,
+            deadlineMillis = deadline(),
+        )
+        // 缓存里的详情标题不是要的那部 → 当缓存失效，回退到按标题重新选源（不能直接把另一部番当缓存命中）
+        assertTrue(result is SourceResolveResult.Failure)
+        assertTrue("标题不符时应回退搜索", api.searchCalls.isNotEmpty())
+    }
+    @Test
+    fun `cached detail of the wrong season is rejected`() = runBlocking {
+        val health = SourceHealthStore(schedule)
+        val store = FakeStore().apply { cache(SourceMode.Silisili, "https://cached/1") }
+        val api = FakeApi(
+            search = { _, _ -> emptyList() },
+            detail = { _, url ->
+                if (url == "https://cached/1") detailBean("葬送的芙莉莲") // 第一季（无季标）
+                else throw IllegalStateException("unexpected detail $url")
+            },
+        )
+        val result = SourceResolver(api, store, health).resolveConcurrent(
+            title = "葬送的芙莉莲 第二季",
+            metadataId = 42,
+            currentMode = SourceMode.Lz,
+            now = now,
+            deadlineMillis = deadline(),
+        )
+        // 缓存的详情是「第一季」而目标是「第二季」：标题门槛（TitleMatcher.score 的季标比较）必须拒
+        assertTrue(result is SourceResolveResult.Failure)
+        assertTrue("季不同时缓存不能命中，应回退搜索", api.searchCalls.isNotEmpty())
+    }
     // ------------------------------------------------------------------ fakes
 
     private fun FakeStore.cache(mode: SourceMode, url: String) {

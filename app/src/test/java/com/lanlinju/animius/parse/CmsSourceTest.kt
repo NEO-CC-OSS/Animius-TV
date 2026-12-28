@@ -106,4 +106,29 @@ class CmsSourceTest {
             CmsSource.parseCmsDetail("""{"list":[]}""", "Lz")
         }
     }
+
+    // ------------------------------------------------------------ 2.1.1 / 09 P1：详情编号必须与请求一致
+
+    @Test
+    fun `detail with a different vod id is rejected`() {
+        // 同 id 换域名回来的是另一部番（实测 vod_id 是域名私有的）：必须拒绝，不能把另一部番当这部
+        val other = """{"code":1,"list":[{"vod_id":220269,"vod_name":"另一部番","vod_play_url":"第01集${'$'}https://x/1.m3u8"}]}"""
+        val e = assertThrows(IllegalStateException::class.java) {
+            CmsSource.parseCmsDetail(other, "Lz", expectedIds = "180183")
+        }
+        assertTrue(e.message.orEmpty().contains("详情编号不符"))
+    }
+
+    @Test
+    fun `detail with the requested vod id passes`() {
+        val same = """{"code":1,"list":[{"vod_id":180183,"vod_name":"战车椅子","vod_play_url":"第01集${'$'}https://x/1.m3u8"}]}"""
+        val detail = CmsSource.parseCmsDetail(same, "Lz", expectedIds = "180183")
+        assertEquals("战车椅子", detail.title)
+    }
+
+    @Test
+    fun `detail without an expected id skips the id check`() {
+        val other = """{"code":1,"list":[{"vod_id":220269,"vod_name":"某番","vod_play_url":"第01集${'$'}https://x/1.m3u8"}]}"""
+        assertEquals("某番", CmsSource.parseCmsDetail(other, "Lz").title)
+    }
 }

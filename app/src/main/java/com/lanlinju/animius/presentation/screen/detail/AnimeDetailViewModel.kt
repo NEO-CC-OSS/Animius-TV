@@ -141,6 +141,9 @@ class AnimeDetailViewModel @Inject constructor(
     /** 已回写过收藏「上次可用地址」的 resolvedUrl：避免 Room Flow 多次 emit 重复写库 */
     private var lastNotifiedResolvedUrl: String? = null
 
+    /** 当前详情页的展示标题（源站标题，或元数据合并后的标题）；收藏身份标题锚的兜底标题 */
+    private var latestDetailTitle: String = ""
+
     /** 骨架出现的时刻：只用于 `DETAIL skeleton shown → DETAIL episodes ready` 的耗时打点 */
     private var skeletonShownAt: Long? = null
 
@@ -168,52 +171,112 @@ class AnimeDetailViewModel @Inject constructor(
             if (it.metadataId > 0 || it.detailUrl.isBlank()) {
                 resolveMetadata()
             } else {
-                observeFavourite(favouriteKeyFor(this.detailUrl))
+                refreshFavouriteIdentity()
                 getAnimeDetail(this.detailUrl)
             }
         }
     }
 
-    /** 规范身份：源 + 番剧编号（CMS 取 ids，Silisili 取规范路径）；空地址返回空串 */
-    private fun favouriteKeyFor(url: String): String =
-        if (url.isBlank()) "" else FavouriteIdentity.canonicalKey(mode, url)
+    /**
+     * 当前页面已知的 Bangumi 元数据 id（2.1.1 / 09）：
+     * 元数据入口带在路由里（metadataId > 0）；源站入口详情加载后按标题反查元数据（metadataItem.id）。
+     */
+    private fun knownMetadataId(): Long = if (metadataId > 0) metadataId else metadataItem?.id ?: 0L
 
     /**
-     * 按规范身份观察是否已收藏：无论从首页/周表/搜索/收藏/历史进入，
-     * 同一部番（即使域名不同）心形状态一致；收藏/删除后由 Flow 自动同步。
+     * 「标题锚互相认」的候选标题：当前详情标题 + 元数据标题/原名/别名。
+     * 纯源站入口存的标题锚 ↔ 元数据入口算出的元数据锚，靠这些标题归一化后比对。
      */
-    private fun observeFavourite(key: String) {
-        if (key.isBlank()) {
-            _isFavourite.value = false
+    private fun favouriteTitles(extra: String? = null): List<String> =
+        buildList {
+            if (!extra.isNullOrBlank()) add(extra)
+            if (latestDetailTitle.isNotBlank()) add(latestDetailTitle)
+            metadataItem?.let {
+                add(it.title)
+                add(it.originalTitle)
+                addAll(it.aliases)
+            }
+            if (metadataTitle.isNotBlank()) add(metadataTitle)
+        }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+    /**
+     * 当前收藏身份的**全部候选键**（2.1.1 / 09「读时双查」）：元数据锚键（知道 id 时）+ 标题锚键。
+     * 空列表 = 还算不出身份（骨架态），此时心形灰显、不允许写入。
+     */
+    private fun favouriteKeysNow(): List<String> {
+        val title = metadataItem?.title?.takeIf { it.isNotBlank() }
+            ?: latestDetailTitle.ifBlank { metadataTitle }
+        return FavouriteIdentity.candidateKeys(mode, knownMetadataId(), title)
+    }
+
+    /**
+     * 重算收藏身份并开始观察心形（2.1.1 / 09「读时双查 + 写时认领回填」）。
+     * 1) 候选键 = [元数据锚键, 标题锚键]（知道元数据 id 才有前者），两个键一起观察；
+     * 2) 谁都没命中时按「同源 + 标题锚」再找一条（纯源站入口存的标题锚 ↔ 元数据入口的元数据锚互相认）；
+     * 3) 命中的是标题锚、而这次已经知道元数据 id → 认领升级：改 key 写回 metadata_id，若已有元数据锚那条就合并；
+     * 4) 顺带把「上次可用地址」回写到这条收藏。
+     */
+    private fun refreshFavouriteIdentity(extraTitle: String? = null) {
+        val keys = favouriteKeysNow()
+        if (keys.isEmpty()) {
+            observeFavourite(emptyList())
             return
         }
-        if (key == favouriteKey && favouriteJob?.isActive == true) return
-        favouriteKey = key
-        favouriteJob?.cancel()
-        favouriteJob = viewModelScope.launch {
-            roomRepository.checkFavourite(key).collect { _isFavourite.value = it }
+        viewModelScope.launch {
+            var observed = keys
+            val primary = keys.first()
+            var writeKey = primary
+            val hit = roomRepository.resolveFavouriteKey(primary, favouriteTitles(extraTitle))
+            if (hit != null && hit != primary) {
+                if (FavouriteIdentity.metadataIdOf(primary) != null) {
+                    // 标题锚 → 元数据锚：认领回填（改 key + 写回 metadata_id，不新增行）。
+                    // 升级后那一行的 key 已经是 primary —— 回写地址要用 primary，不能用升级前的 hit
+                    // （否则 UPDATE 影响 0 行，而 lastNotifiedResolvedUrl 已记上 → 这次回写永久落空）。
+                    roomRepository.promoteFavouriteKey(hit, primary, knownMetadataId())
+                    observed = keys
+                    writeKey = primary
+                } else {
+                    observed = (listOf(hit) + keys).distinct()
+                    writeKey = hit
+                }
+            }
+            observeFavourite(observed)
+            val resolved = detailUrl
+            if (writeKey.isNotBlank() && resolved.isNotBlank() && resolved != lastNotifiedResolvedUrl) {
+                lastNotifiedResolvedUrl = resolved
+                roomRepository.updateFavouriteDetailUrl(writeKey, resolved)
+            }
         }
     }
 
     /**
-     * 顺延成功后回写实际可用地址：本次详情页 detailUrl（网站地址/历史/下载键）指向实际成功域名，
-     * 收藏记录里保存的 detailUrl 同步更新；身份（canonical_key）不变，回写失败不影响收藏。
+     * 按候选身份键观察是否已收藏（2.1.1 / 09「读时双查」）：元数据锚键或标题锚键任一命中即已收藏。
+     * 无论从首页/周表/搜索/收藏/历史进入，同一部番（即使域名 / vod_id 不同）心形状态一致。
+     */
+    private fun observeFavourite(keys: List<String>) {
+        val clean = keys.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) {
+            _isFavourite.value = false
+            return
+        }
+        val signature = clean.joinToString(",")
+        if (signature == favouriteKey && favouriteJob?.isActive == true) return
+        favouriteKey = signature
+        favouriteJob?.cancel()
+        favouriteJob = viewModelScope.launch {
+            roomRepository.checkFavouriteAny(clean).collect { _isFavourite.value = it }
+        }
+    }
+
+    /**
+     * 顺延成功后回写实际可用地址：本次详情页 detailUrl（网站地址/历史/下载键）指向实际成功域名；
+     * 收藏身份不再由地址推导（2.1.1 / 09），这里只更新 detailUrl 并重算一次身份 + 回写「上次可用地址」。
      */
     private fun applyResolvedUrl(resolvedUrl: String) {
         val resolved = resolvedUrl.trim()
         if (resolved.isEmpty()) return
-        val key = favouriteKeyFor(resolved).ifBlank { favouriteKeyFor(detailUrl) }
         if (resolved != detailUrl) detailUrl = resolved
-        observeFavourite(key)
-        // 只要这次拿到的实际可用地址与上次回写过的不同，就更新收藏记录的「上次可用地址」。
-        // 元数据路径下 detailUrl 在进这里之前已经被设成 resolvedUrl（changed=false 的旧写法会漏回写）；
-        // 无此收藏时 UPDATE 影响 0 行，无副作用。
-        if (key.isNotBlank() && resolved != lastNotifiedResolvedUrl) {
-            lastNotifiedResolvedUrl = resolved
-            viewModelScope.launch {
-                roomRepository.updateFavouriteDetailUrl(key, resolved)
-            }
-        }
+        refreshFavouriteIdentity()
     }
 
     /**
@@ -262,7 +325,7 @@ class AnimeDetailViewModel @Inject constructor(
 
             // 并发选源（先成功后取消其余）：所有设备统一，不再区分串行/并发
             // 2.1.1 / 08：「默认播放源」是独立偏好（自动 = null，不带用户偏好）；
-            // currentMode 仍是条目所属源（收藏身份 favouriteKeyFor 依赖它），不参与排序。
+            // currentMode 仍是条目所属源（收藏身份 key 里的「源」就是它），不参与排序。
             val result = sourceResolver.resolveConcurrent(
                 title = title,
                 originalTitle = item?.originalTitle.orEmpty(),
@@ -278,7 +341,7 @@ class AnimeDetailViewModel @Inject constructor(
                 is SourceResolveResult.Success -> {
                     detailUrl = result.source.detailUrl
                     mode = result.source.mode
-                    observeFavourite(favouriteKeyFor(detailUrl))
+                    refreshFavouriteIdentity()
                     _sourceInfo.value = SourceInfoState.Ready(
                         mode = result.source.mode,
                         siteTitle = result.source.siteTitle,
@@ -329,8 +392,8 @@ class AnimeDetailViewModel @Inject constructor(
     /** 解析成功后用解析层已取到的详情合并历史进度，再用元数据覆盖标题/封面/简介/标签 */
     private fun loadResolvedDetail(preloaded: AnimeDetail) {
         viewModelScope.launch {
+            latestDetailTitle = preloaded.title
             applyResolvedUrl(preloaded.resolvedUrl)
-            observeFavourite(favouriteKeyFor(detailUrl))
             getAnimeDetailUseCase.fromPreloaded(detailUrl, preloaded).collect {
                 _metadataDetailState.value = when (it) {
                     is Resource.Success -> Resource.Success(
@@ -357,10 +420,11 @@ class AnimeDetailViewModel @Inject constructor(
 
     private fun getAnimeDetail(detailUrl: String) {
         viewModelScope.launch {
-            observeFavourite(favouriteKeyFor(detailUrl))
+            refreshFavouriteIdentity()
             getAnimeDetailUseCase(detailUrl, mode).collect { state ->
                 val merged = if (state is Resource.Success) {
                     val detail = state.data!!
+                    latestDetailTitle = detail.title
                     applyResolvedUrl(detail.resolvedUrl)
                     // 混合详情（tv.9 切片 3）：源站标题在本地轻包反查元数据，
                     // 命中则标题/封面/简介/标签/相关推荐用元数据，剧集仍是源站；反查不到纯源站展示。
@@ -371,6 +435,8 @@ class AnimeDetailViewModel @Inject constructor(
                         if (metadataItem != null) {
                             "DETAIL metadata matched title=${detail.title}".log("BehaviorTrace")
                         }
+                        // 反查结果会影响收藏身份（元数据锚优先）→ 重算一次
+                        refreshFavouriteIdentity()
                     }
                     Resource.Success(applyMetadata(detail))
                 } else {
@@ -386,11 +452,18 @@ class AnimeDetailViewModel @Inject constructor(
         // 骨架态（还没解析到源）detailUrl 为空：这种收藏从收藏页点开只带空地址，
         // 会变成 metadataId=0 + 标题空 → 永久 Error，所以直接不写库（UI 也已禁用入口）
         if (favourite.detailUrl.isBlank()) return
-        val key = favourite.canonicalKey.ifBlank { favouriteKeyFor(favourite.detailUrl) }
+        // 2.1.1 / 09：身份 = 源 + 作品锚点（元数据 id 优先，否则标题锚）；页面这边知道元数据 id 就带上
+        val metadataId = knownMetadataId()
+        val key = FavouriteIdentity.canonicalKey(favourite.sourceMode, metadataId, favourite.title)
         if (key.isBlank()) return
+        val prepared = favourite.copy(
+            metadataId = metadataId,
+            canonicalKey = key,
+            aliasTitles = favouriteTitles(favourite.title),
+        )
         viewModelScope.launch {
             _isFavourite.value = !_isFavourite.value
-            roomRepository.addOrRemoveFavourite(favourite.copy(canonicalKey = key))
+            roomRepository.addOrRemoveFavourite(prepared)
         }
     }
 

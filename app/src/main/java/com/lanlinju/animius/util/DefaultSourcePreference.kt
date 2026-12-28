@@ -10,7 +10,7 @@ import com.lanlinju.animius.application.AnimeApplication
  * - 指定源：只把该源在详情选源里排在前面（健康时最前），**其他源仍会试**，不是「只用它/更快」；
  *   不改变首页/周表/搜索内容（那些都来自元数据，与源站无关）。
  *
- * 这是独立偏好，**不是** `Screen.AnimeDetail.mode`（条目所属源，收藏身份 `favouriteKeyFor()` 依赖它），
+ * 这是独立偏好，**不是** `Screen.AnimeDetail.mode`（条目所属源，收藏身份 key 里的「源」就是它），
  * 也不是 `SourceHolder.currentSourceMode`（保留给旧偏好/内部：cookie key、调试、无元数据旧条目回退）。
  *
  * 旧偏好兼容（旧版「切换动漫源」对话框写的是 [KEY_SOURCE_MODE]，只有用户手动选过才有这个键）：

@@ -135,4 +135,31 @@ class CmsDomainPolicyTest {
         )
         assertNull(CmsDomainPolicy.requestTarget("not a url"))
     }
+
+    // ------------------------------------------------------------ 2.1.1 / 09 P1：详情编号是域名私有的
+
+    @Test
+    fun `originOf returns scheme and host for absolute urls and null for relative ones`() {
+        assertEquals(
+            "https://hhzyapi.com",
+            CmsDomainPolicy.originOf("https://hhzyapi.com/api.php/provide/vod/?ac=detail&ids=180183"),
+        )
+        assertEquals("http://a.example.com", CmsDomainPolicy.originOf("http://A.Example.com/x?id=1"))
+        assertNull(CmsDomainPolicy.originOf("/api.php/provide/vod/?ac=detail&ids=180183"))
+        assertNull(CmsDomainPolicy.originOf(""))
+    }
+
+    @Test
+    fun `idsOf extracts the cms vod id and rejects non numeric values`() {
+        assertEquals(
+            "180183",
+            CmsDomainPolicy.idsOf("https://hhzyapi.com/api.php/provide/vod/?ac=detail&ids=180183"),
+        )
+        assertEquals(
+            "220269",
+            CmsDomainPolicy.idsOf("/api.php/provide/vod/?ids=220269&ac=detail"),
+        )
+        assertNull(CmsDomainPolicy.idsOf("https://hhzyapi.com/api.php/provide/vod/?ac=detail&ids=abc"))
+        assertNull(CmsDomainPolicy.idsOf("https://hhzyapi.com/api.php/provide/vod/?ac=detail"))
+    }
 }

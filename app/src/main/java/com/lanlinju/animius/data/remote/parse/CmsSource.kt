@@ -90,14 +90,51 @@ abstract class CmsSource : AnimeSource {
     }
 
     override suspend fun getAnimeDetail(detailUrl: String): AnimeDetailBean {
-        // 搜索结果是绝对地址（可能带旧域名）：只取「路径 + 查询」重新按候选顺序请求，
-        // 这样主域名失效后已缓存的旧详情地址也能落到新域名上
-        val target = CmsDomainPolicy.requestTarget(detailUrl)
-        if (target == null) {
-            return parseCmsDetail(fetchText(detailUrl), modeTag).copy(resolvedUrl = detailUrl)
+        val url = detailUrl.trim()
+        val target = CmsDomainPolicy.requestTarget(url)
+        val ids = CmsDomainPolicy.idsOf(url)
+        // 2.1.1 / 09（QA must-fix 4，P1）：vod_id 是「域名私有」的——实测同一部番在
+        // hhzyapi 180183 / guangsuapi 220269 / apibdzy 51454 是不同编号。所以**带 ids 的详情请求
+        // 只发到该地址自己的域名，不跨候选域名顺延**：把旧 ids 发到别的域名会查到另一部番
+        // （正是「前端信息与后端资源不匹配」）。该域名不可用就抛错，让上层按标题重新选源。
+        // 失败仍按 07 的地址级冷却记该域名（风控 10 分钟 / 普通 2 分钟），保持冷却语义不丢。
+        val origin = CmsDomainPolicy.originOf(url)
+        if (origin != null && target != null) {
+            val body = try {
+                fetchText(origin + target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: CmsHttpStatusException) {
+                domainMemory.markFailure(origin, e.riskControl)
+                throw e
+            } catch (e: Exception) {
+                domainMemory.markFailure(origin, risk = false)
+                throw CmsDomainException(
+                    "${CmsDomainFailover.USER_MESSAGE}（详情地址所属域名 " +
+                        "${origin.substringAfter("://")} 不可用：${e.message ?: e.javaClass.simpleName}）"
+                )
+            }
+            if (!CmsResponseValidator.isDetailResponse(body)) {
+                domainMemory.markFailure(origin, risk = false)
+                throw IllegalStateException("$modeTag：详情响应结构不符（疑似站点改版）")
+            }
+            val detail = try {
+                parseCmsDetail(body, modeTag, expectedIds = ids)
+            } catch (e: Exception) {
+                domainMemory.markFailure(origin, risk = false)
+                throw e
+            }
+            domainMemory.remember(origin)
+            return detail.copy(resolvedUrl = origin + target)
         }
+        // 取不出路径（非常规地址）：按原样请求，同样核对返回的 vod_id
+        if (target == null) {
+            return parseCmsDetail(fetchText(url), modeTag, expectedIds = ids).copy(resolvedUrl = url)
+        }
+        // 相对地址（没有域名信息：旧数据/单测）：仍走候选域名，但同样核对返回的 vod_id
         val outcome = fetchCmsJson(target, CmsResponseValidator::isDetailResponse)
-        return parseCmsDetail(outcome.body, modeTag).copy(resolvedUrl = outcome.domain + target)
+        return parseCmsDetail(outcome.body, modeTag, expectedIds = ids)
+            .copy(resolvedUrl = outcome.domain + target)
     }
 
     override suspend fun getVideoData(episodeUrl: String): VideoBean {
@@ -310,11 +347,22 @@ abstract class CmsSource : AnimeSource {
         }
 
         /** 详情响应 → 详情模型；多线路解析成 `channels`，`episodes` 置空 */
-        internal fun parseCmsDetail(text: String, modeTag: String): AnimeDetailBean {
+        internal fun parseCmsDetail(
+            text: String,
+            modeTag: String,
+            expectedIds: String? = null,
+        ): AnimeDetailBean {
             val item = parseListObjects(text, modeTag).firstOrNull()
                 ?: throw IllegalStateException("$modeTag：详情为空")
             val title = item.str("vod_name")
             if (title.isBlank()) throw IllegalStateException("$modeTag：详情标题为空")
+            // 2.1.1 / 09：返回的 vod_id 必须就是请求的那个（编号是域名私有的，撞号=另一部番）
+            val vodId = item.long("vod_id")
+            if (!expectedIds.isNullOrEmpty() && vodId > 0 && vodId.toString() != expectedIds) {
+                throw IllegalStateException(
+                    "$modeTag：详情编号不符（请求 ids=$expectedIds，返回 vod_id=$vodId）"
+                )
+            }
             val channels = parsePlayUrls(item.str("vod_play_url"))
             val desc = item.str("vod_blurb").ifBlank { item.str("vod_content") }
                 .let { stripHtml(it) }

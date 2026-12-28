@@ -268,7 +268,7 @@ class SourceResolver @Inject constructor(
         }
         if (cached != null && cached.mode.selectable && cached.mode !in exclude) {
             val fromCache = try {
-                withTimeoutOrNull(PER_SOURCE_TIMEOUT_MS) { loadCached(cached) }
+                withTimeoutOrNull(PER_SOURCE_TIMEOUT_MS) { loadCached(cached, title, allAliases) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -447,7 +447,13 @@ class SourceResolver @Inject constructor(
                                 )
                             }
                             probe = if (fromCache && cacheMatch != null) {
-                                probeCached(mode, cacheMatch, deadlineMillis)
+                                probeCached(
+                                    mode = mode,
+                                    cached = cacheMatch,
+                                    deadlineMillis = deadlineMillis,
+                                    title = title,
+                                    aliases = allAliases,
+                                )
                             } else {
                                 probeSource(
                                     mode = mode,
@@ -708,6 +714,8 @@ class SourceResolver @Inject constructor(
         mode: SourceMode,
         cached: SourceMatch,
         deadlineMillis: Long,
+        title: String,
+        aliases: List<String>,
     ): ProbeResult {
         val remaining = deadlineMillis - System.currentTimeMillis()
         if (remaining <= 0) {
@@ -715,7 +723,7 @@ class SourceResolver @Inject constructor(
         }
         val budget = minOf(PER_SOURCE_TIMEOUT_MS, remaining)
         return try {
-            val fromCache = withTimeoutOrNull(budget) { loadCached(cached) }
+            val fromCache = withTimeoutOrNull(budget) { loadCached(cached, title, aliases) }
             if (fromCache != null) {
                 ProbeResult(mode, fromCache, null, null, SourceFailureKind.NONE, fromCache = true)
             } else {
@@ -1063,10 +1071,22 @@ class SourceResolver @Inject constructor(
         throw NoMatchingSourceException(lastReason)
     }
 
-    private suspend fun loadCached(match: SourceMatch): ResolvedSource? {
+    private suspend fun loadCached(
+        match: SourceMatch,
+        title: String,
+        aliases: List<String>,
+    ): ResolvedSource? {
         val bean = animeApi.getAnimeDetail(match.detailUrl, match.mode)
         val detail = toResolvedDetail(bean)
         if (detail.episodes.isEmpty()) return null
+        // 2.1.1 / 09（QA must-fix 4）：缓存快速路径也是「按 ids 取详情」。vod_id 是域名私有的，
+        // 返回的标题必须过 TitleMatcher 门槛（同一部番/同一季）——否则当缓存失效 → 回到按标题重新选源。
+        if (title.isNotBlank() &&
+            TitleMatcher.score(target = title, candidate = detail.title, aliases = aliases) == null
+        ) {
+            "CACHE title mismatch mode=${match.mode} want=$title got=${detail.title}".log("BehaviorTrace")
+            return null
+        }
         return ResolvedSource(
             mode = match.mode,
             detailUrl = bean.resolvedUrl.ifBlank { match.detailUrl },

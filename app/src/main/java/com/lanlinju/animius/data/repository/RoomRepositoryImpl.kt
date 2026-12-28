@@ -35,16 +35,44 @@ class RoomRepositoryImpl @Inject constructor(
         val key = favourite.canonicalKey.ifBlank {
             FavouriteIdentity.canonicalKey(
                 favourite.sourceMode,
-                favourite.detailUrl,
+                favourite.metadataId,
+                favourite.title,
             )
         }
         if (key.isBlank()) return
-        val hasFavourite = favouriteDao.checkFavouriteByCanonicalKey(key).first()
+        // 2.1.1 / 09：可能是同一个作品的另一种锚点（标题锚 ↔ 元数据锚），按标题互相认后再决定加/删
+        val hitKey = resolveFavouriteKey(key, favourite.aliasTitles + favourite.title) ?: key
+        val hasFavourite = favouriteDao.checkFavouriteByCanonicalKey(hitKey).first()
         if (hasFavourite != null) {
-            favouriteDao.deleteFavouriteByCanonicalKey(key)
+            favouriteDao.deleteFavouriteByCanonicalKey(hitKey)
         } else {
-            favouriteDao.insertFavourite(favourite.toFavouriteEntity())
+            favouriteDao.insertFavourite(favourite.copy(canonicalKey = key).toFavouriteEntity())
         }
+    }
+
+    override suspend fun resolveFavouriteKey(key: String, titles: List<String>): String? {
+        if (key.isBlank()) return null
+        favouriteDao.getFavouriteByCanonicalKey(key).first()?.let { return it.canonicalKey }
+        val mode = FavouriteIdentity.modeOf(key) ?: return null
+        val anchors = titles.mapNotNull { FavouriteIdentity.titleAnchor(it) }.toSet()
+        if (anchors.isEmpty()) return null
+        return favouriteDao.getFavouritesBySource(mode.name)
+            .firstOrNull { row ->
+                val anchor = FavouriteIdentity.titleAnchor(row.title)
+                anchor != null && anchor in anchors
+            }
+            ?.canonicalKey
+    }
+
+    override suspend fun promoteFavouriteKey(oldKey: String, newKey: String, metadataId: Long) {
+        if (oldKey.isBlank() || newKey.isBlank() || oldKey == newKey) return
+        // 已经有「元数据锚」那条（同一作品两种锚点都存过）：合并重复——删掉标题锚那条、保留元数据锚那条，
+        // 不新增行、不留两套 key（2.1.1 / 09 QA must-fix 1）。
+        if (favouriteDao.getFavouriteByCanonicalKey(newKey).first() != null) {
+            favouriteDao.deleteFavouriteByCanonicalKey(oldKey)
+            return
+        }
+        favouriteDao.promoteCanonicalKey(oldKey, newKey, metadataId)
     }
 
     override suspend fun checkFavourite(canonicalKey: String): Flow<Boolean> {
@@ -55,6 +83,19 @@ class RoomRepositoryImpl @Inject constructor(
             }
             favouriteDao.checkFavouriteByCanonicalKey(canonicalKey).collect {
                 emit(value = it != null)
+            }
+        }
+    }
+
+    override suspend fun checkFavouriteAny(keys: List<String>): Flow<Boolean> {
+        val clean = keys.filter { it.isNotBlank() }.distinct()
+        return flow {
+            if (clean.isEmpty()) {
+                emit(value = false)
+                return@flow
+            }
+            favouriteDao.getFavouritesByCanonicalKeys(clean).collect {
+                emit(value = it.isNotEmpty())
             }
         }
     }

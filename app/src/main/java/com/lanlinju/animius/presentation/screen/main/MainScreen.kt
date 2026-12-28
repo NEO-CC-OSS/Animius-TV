@@ -89,7 +89,7 @@ fun MainScreen(
                 )
 
                 1 -> HomeScreen(onNavigateToAnimeDetail, onNavigateToMetadataDetail)
-                2 -> FavouriteScreen(onNavigateToAnimeDetail)
+                2 -> FavouriteScreen(onNavigateToAnimeDetail, onNavigateToMetadataDetail)
             }
         }
     }

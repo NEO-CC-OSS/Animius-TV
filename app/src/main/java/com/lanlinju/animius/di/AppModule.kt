@@ -7,6 +7,7 @@ import androidx.room.Room
 import com.lanlinju.animius.application.AnimeApplication
 import com.lanlinju.animius.data.local.database.AnimeDatabase
 import com.lanlinju.animius.data.local.database.MIGRATION_3_4
+import com.lanlinju.animius.data.local.database.MIGRATION_4_5
 import com.lanlinju.animius.data.repository.FileSourceMatchStore
 import com.lanlinju.animius.data.repository.RoomRepositoryImpl
 import com.lanlinju.animius.data.repository.SourceMatchStore
@@ -55,7 +56,7 @@ object AppModule {
             application,
             AnimeDatabase::class.java,
             ANIME_DATABASE,
-        ).addMigrations(MIGRATION_3_4).build()
+        ).addMigrations(MIGRATION_3_4, MIGRATION_4_5).build()
         // 已移除 fallbackToDestructiveMigration：原配置在数据库版本升级时直接清空
         // 全部历史/收藏/下载记录。今后给 Entity 加字段/表时必须同步新增 Migration
         // (addMigrations)，否则升级会直接崩溃，而不是静默清库。

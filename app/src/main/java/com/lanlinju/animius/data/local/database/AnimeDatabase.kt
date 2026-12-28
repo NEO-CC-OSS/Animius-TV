@@ -14,7 +14,7 @@ import com.lanlinju.animius.data.local.entity.FavouriteEntity
 import com.lanlinju.animius.data.local.entity.HistoryEntity
 
 @Database(
-    version = 4,
+    version = 5,
     entities = [
         FavouriteEntity::class,
         HistoryEntity::class,
