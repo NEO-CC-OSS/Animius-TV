@@ -97,14 +97,16 @@ object EpisodeNames {
     private fun parseNumber(raw: String): Int? {
         val normalized = raw.map { ch -> if (ch in '０'..'９') '0' + (ch - '０') else ch }.joinToString("")
         normalized.toIntOrNull()?.let { return it }
-        return when {
-            normalized == "十" -> 10
-            normalized.startsWith("十") -> 10 + (chineseDigits[normalized.getOrNull(1)] ?: return null)
-            normalized.endsWith("十") -> (chineseDigits[normalized.first()] ?: return null) * 10
-            normalized.length == 1 -> chineseDigits[normalized[0]]
-            normalized.length == 2 && normalized[1] == '十' ->
-                (chineseDigits[normalized[0]] ?: return null) * 10
-            else -> null
+        val tenIndex = normalized.indexOf('十')
+        if (tenIndex >= 0) {
+            if (normalized.indexOf('十', tenIndex + 1) >= 0) return null
+            val left = normalized.substring(0, tenIndex)
+            val right = normalized.substring(tenIndex + 1)
+            if (left.length > 1 || right.length > 1) return null
+            val tens = if (left.isEmpty()) 1 else (chineseDigits[left[0]] ?: return null)
+            val ones = if (right.isEmpty()) 0 else (chineseDigits[right[0]] ?: return null)
+            return tens * 10 + ones
         }
+        return if (normalized.length == 1) chineseDigits[normalized[0]] else null
     }
 }

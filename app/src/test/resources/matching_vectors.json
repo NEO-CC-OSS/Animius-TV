@@ -42,6 +42,7 @@
     {"name": "numbers not starting from one are rejected", "reference": ["第02集", "第03集"], "candidate": ["第02集", "第03集"], "ongoing": false, "accept": false},
     {"name": "full width digits and spaces are normalized", "reference": ["第０１集", "第０２集"], "candidate": [" 第01集 ", "第02集"], "ongoing": false, "accept": true},
     {"name": "case and whitespace are normalized", "reference": [" EP01 "], "candidate": ["ep01"], "ongoing": false, "accept": true},
-    {"name": "empty candidate is rejected", "reference": ["第01集"], "candidate": [], "ongoing": true, "accept": false}
+    {"name": "empty candidate is rejected", "reference": ["第01集"], "candidate": [], "ongoing": true, "accept": false},
+    {"name": "chinese numbers above twenty", "reference": ["第1集", "第2集", "第3集", "第4集", "第5集", "第6集", "第7集", "第8集", "第9集", "第10集", "第11集", "第12集", "第13集", "第14集", "第15集", "第16集", "第17集", "第18集", "第19集", "第20集", "第21集"], "candidate": ["第一集", "第二集", "第三集", "第四集", "第五集", "第六集", "第七集", "第八集", "第九集", "第十集", "第十一集", "第十二集", "第十三集", "第十四集", "第十五集", "第十六集", "第十七集", "第十八集", "第十九集", "第二十集", "第二十一集"], "ongoing": false, "accept": true}
   ]
 }

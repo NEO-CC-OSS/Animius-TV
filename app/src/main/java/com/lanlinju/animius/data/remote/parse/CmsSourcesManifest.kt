@@ -80,6 +80,9 @@ internal data class CmsSourcesManifest(
         /** 白名单条目时效：`verified_at` 超过 30 天 App 侧直接丢弃 */
         const val WHITELIST_TTL_MS = 30L * 24 * 60 * 60 * 1000
 
+        /** 时钟回拨容差：`verified_at` 最多允许比 now 晚 1 天，更远的未来时间视为无效条目 */
+        const val WHITELIST_FUTURE_TOLERANCE_MS = 24L * 60 * 60 * 1000
+
         /** 404 页都很短；长页面（captive portal/挑战页）不算「文件不存在」，别误记 24 h */
         private const val MAX_MISSING_BODY_LENGTH = 400
 
@@ -187,10 +190,11 @@ internal data class CmsSourcesManifest(
             return out
         }
 
-        /** 条目是否还在 30 天时效内（时钟回拨导致的「未来时间」按有效处理） */
+        /** 条目是否还在 30 天时效内（时钟回拨容差最多 1 天；更远的未来时间丢弃） */
         fun isWhitelistEntryFresh(verifiedAt: String, nowMs: Long): Boolean {
             val at = runCatching { Instant.parse(verifiedAt.trim()).toEpochMilli() }.getOrNull() ?: return false
             val age = nowMs - at
+            if (age < -WHITELIST_FUTURE_TOLERANCE_MS) return false
             return age <= WHITELIST_TTL_MS
         }
     }

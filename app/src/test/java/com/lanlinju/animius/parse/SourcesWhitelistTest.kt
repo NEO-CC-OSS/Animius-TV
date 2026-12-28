@@ -1,13 +1,18 @@
 package com.lanlinju.animius.parse
 
 import com.lanlinju.animius.data.remote.parse.CmsDomainPolicy
+import com.lanlinju.animius.data.remote.parse.CmsDomainFailover
 import com.lanlinju.animius.data.remote.parse.CmsSourcesCache
 import com.lanlinju.animius.data.remote.parse.CmsSourcesLoader
 import com.lanlinju.animius.data.remote.parse.CmsSourcesManifest
 import java.io.IOException
 import java.time.Instant
+import java.util.Collections
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,18 +115,20 @@ class SourcesWhitelistTest {
     }
 
     @Test
-    fun `entries older than thirty days are dropped while future timestamps are kept`() {
+    fun `entries older than thirty days or far in the future are dropped`() {
         val raw = manifestJson(
             whitelist = "[" + listOf(
                 entry("https://expired.example.com/", "Lz", "2026-10-01T00:00:00Z"),
                 entry("https://future.example.com/", "Lz", "2027-01-01T00:00:00Z"),
+                entry("https://soon.example.com/", "Lz", "2026-12-29T12:00:00Z"),
                 entry("https://edge.example.com/", "Lz", "2026-11-29T00:00:00Z"),
             ).joinToString(",") + "]",
         )
         val m = requireNotNull(CmsSourcesManifest.parse(raw))
         val domains = m.whitelistDomainsOf("Lz", now)
         assertFalse("超过 30 天的条目丢弃", "https://expired.example.com" in domains)
-        assertTrue("未来时间按有效处理（时钟回拨）", "https://future.example.com" in domains)
+        assertFalse("超过 1 天的未来时间丢弃", "https://future.example.com" in domains)
+        assertTrue("1 天内的时钟回拨容差按有效处理", "https://soon.example.com" in domains)
         assertTrue("恰好 30 天算有效", "https://edge.example.com" in domains)
     }
 
@@ -300,6 +307,34 @@ class SourcesWhitelistTest {
         assertEquals(listOf("https://m1.example.com"), domains)
     }
 
+    @Test
+    fun `load reuses an in flight background refresh instead of pulling twice`() = runBlocking {
+        val cache = FakeCache().apply {
+            raw = manifestWithWhitelist("https://old.example.com/")
+            fetchedAt = now - 25 * 60 * 60 * 1000L // sources 24h 与白名单 6h 都过期
+        }
+        val gate = CompletableDeferred<Unit>()
+        var fetches = 0
+        val subject = loader(cache) {
+            fetches++
+            gate.await()
+            manifestWithWhitelist("https://new.example.com/")
+        }
+        // 读白名单触发后台刷新；fetch 卡在 gate 上（后台拉取进行中）
+        subject.cachedWhitelistDomains("Lz")
+        assertEquals("后台刷新已发起一次", 1, fetches)
+        val loadResult = async { subject.load("Lz", graceMs = 5_000) }
+        delay(50)
+        assertEquals("后台刷新进行中调用 load() 不发起第二轮拉取", 1, fetches)
+        gate.complete(Unit)
+        assertEquals(
+            "load 等到了后台刷新写入的新清单",
+            listOf("https://hhzyapi.com", "https://new.example.com"),
+            loadResult.await(),
+        )
+        assertEquals(1, fetches)
+    }
+
     // ---------------------------------------------------------------- 候选顺序 / 允许集合
 
     @Test
@@ -335,5 +370,67 @@ class SourcesWhitelistTest {
         assertTrue(CmsDomainPolicy.isOriginAllowed("https://remote.example.com", allowed))
         assertTrue(CmsDomainPolicy.isOriginAllowed("https://m1.example.com", allowed))
         assertFalse("白名单被撤后不在允许集合", CmsDomainPolicy.isOriginAllowed("https://revoked.example.com", allowed))
+    }
+
+    // ---------------------------------------------------------------- 首轮并发 / 取消（2.1.1 / 11 §8.2）
+
+    private fun whitelistFailover() =
+        CmsDomainFailover(modeTag = "Lz", log = {}, secondaryStaggerMs = 500L)
+
+    @Test
+    fun `whitelist candidate is requested around 500ms while the builtin is still slow`() = runBlocking {
+        val startedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val outcome = whitelistFailover().fetch(
+            domains = listOf("https://hhzyapi.com", "https://mirror.example.com"),
+            fetch = { domain ->
+                startedAt[domain] = System.currentTimeMillis()
+                if (domain == "https://mirror.example.com") {
+                    throw IOException("mirror down")
+                }
+                delay(2_000)
+                """{"list":[]}"""
+            },
+            delayFor = { index, _ -> CmsDomainPolicy.staggerDelayMs(index, 0L) },
+        )
+        assertEquals("https://hhzyapi.com", outcome.domain)
+        val gap = startedAt.getValue("https://mirror.example.com") - startedAt.getValue("https://hhzyapi.com")
+        assertTrue("白名单不能 500ms 前发出、应在 500ms 左右被并发请求，实际 ${gap}ms", gap in 400..1_500)
+    }
+
+    @Test
+    fun `fast builtin success never sends the whitelist candidate`() = runBlocking {
+        val calls = Collections.synchronizedList(mutableListOf<String>())
+        val outcome = whitelistFailover().fetch(
+            domains = listOf("https://hhzyapi.com", "https://mirror.example.com"),
+            fetch = { domain ->
+                calls += domain
+                delay(200)
+                """{"list":[]}"""
+            },
+            delayFor = { index, _ -> CmsDomainPolicy.staggerDelayMs(index, 0L) },
+        )
+        assertEquals("https://hhzyapi.com", outcome.domain)
+        assertEquals("内置 0.2s 成功时白名单请求数为 0", listOf("https://hhzyapi.com"), calls.toList())
+    }
+
+    @Test
+    fun `builtin success cancels a whitelist candidate scheduled after cooldown`() = runBlocking {
+        val calls = Collections.synchronizedList(mutableListOf<String>())
+        val outcome = whitelistFailover().fetch(
+            domains = listOf("https://hhzyapi.com", "https://mirror.example.com"),
+            fetch = { domain ->
+                calls += domain
+                delay(800)
+                """{"list":[]}"""
+            },
+            delayFor = { index, domain ->
+                CmsDomainPolicy.staggerDelayMs(
+                    index,
+                    if (domain == "https://mirror.example.com") 1_500L else 0L,
+                )
+            },
+        )
+        assertEquals("https://hhzyapi.com", outcome.domain)
+        assertEquals("冷却中的白名单在发出前被取消", listOf("https://hhzyapi.com"), calls.toList())
     }
 }

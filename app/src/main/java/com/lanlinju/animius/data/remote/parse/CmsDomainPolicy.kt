@@ -96,6 +96,15 @@ internal object CmsDomainPolicy {
     }
 
     /**
+     * 2.1.1 / 11：首轮候选的启动延迟（07 错峰）：首个候选立即发，其余候选至少等
+     * [CmsDomainFailover.SECONDARY_STAGGER_MS]（500 ms），冷却地址再按地址级冷却延迟推后。
+     * 白名单候选排在内置之后，所以内置 500 ms 内未成功时白名单会与内置并发请求；
+     * 内置成功会取消尚未发出的白名单请求。
+     */
+    fun staggerDelayMs(index: Int, domainDelayMs: Long): Long =
+        if (index == 0) 0L else maxOf(CmsDomainFailover.SECONDARY_STAGGER_MS, domainDelayMs)
+
+    /**
      * 校验远程清单里的域名条目（用户自定义域名不走这里）：
      * 必须 `https://`、host 为合法域名或 IPv4、长度合理、不带路径/端口/用户信息。
      * 返回归一化后的地址（无尾斜杠）；不合法返回 null（调用方丢弃该条目）。

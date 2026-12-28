@@ -26,6 +26,7 @@ WHITELIST_SOURCES = ("Lz", "Bf", "Md")
 MAX_PER_SOURCE = 2
 MAX_GLOBAL = 6
 TTL_DAYS = 30
+FUTURE_TOLERANCE_SECONDS = 86400   # 时钟回拨容差：verified_at 最多允许比 now 晚 1 天
 
 HOST_RE = re.compile(r"(?i)^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$")
 
@@ -119,6 +120,8 @@ def load_whitelist(path, now_ts):
         at = parse_iso(raw.get("verified_at"))
         if at is None:
             continue
+        if at - now_ts > FUTURE_TOLERANCE_SECONDS:
+            continue
         if now_ts - at > TTL_DAYS * 86400:
             continue
         if counts[source] >= MAX_PER_SOURCE:
@@ -127,7 +130,8 @@ def load_whitelist(path, now_ts):
         out.append({
             "domain": domain,
             "source": source,
-            "verified_at": str(raw.get("verified_at") or ""),
+            # 统一规范成 UTC ...Z：App 的 Instant.parse 要求带时区；无时区输入按 UTC 处理
+            "verified_at": datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "config": str(raw.get("config") or ""),
         })
         if len(out) >= MAX_GLOBAL:

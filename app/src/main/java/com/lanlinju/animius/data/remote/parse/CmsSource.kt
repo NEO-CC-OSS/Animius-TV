@@ -185,8 +185,7 @@ abstract class CmsSource : AnimeSource {
                     onTry = { domain -> tried += domain },
                     delayFor = { index, domain ->
                         // 首个候选（最健康的一个）立即发；其余：普通候选 500 ms、普通冷却 1.5 s、风控 3 s
-                        if (index == 0) 0L
-                        else maxOf(CmsDomainFailover.SECONDARY_STAGGER_MS, domainMemory.delayMs(domain))
+                        CmsDomainPolicy.staggerDelayMs(index, domainMemory.delayMs(domain))
                     },
                     onDomainFailure = { domain, _, risk ->
                         // 地址级冷却只记这个地址；不把整个源记成风控（源级由上层按本次整体结果记）。
@@ -362,12 +361,16 @@ abstract class CmsSource : AnimeSource {
                 ?: throw IllegalStateException("$modeTag：详情为空")
             val title = item.str("vod_name")
             if (title.isBlank()) throw IllegalStateException("$modeTag：详情标题为空")
-            // 2.1.1 / 09：返回的 vod_id 必须就是请求的那个（编号是域名私有的，撞号=另一部番）
+            // 2.1.1 / 09：返回的 vod_id 必须就是请求的那个（编号是域名私有的，撞号=另一部番）；
+            // 11 QA 复审：expectedIds 非空时缺失/非数字/为 0 也算不符（不能因为「没返回」就放行）
             val vodId = item.long("vod_id")
-            if (!expectedIds.isNullOrEmpty() && vodId > 0 && vodId.toString() != expectedIds) {
-                throw IllegalStateException(
-                    "$modeTag：详情编号不符（请求 ids=$expectedIds，返回 vod_id=$vodId）"
-                )
+            if (!expectedIds.isNullOrEmpty()) {
+                if (vodId <= 0 || vodId.toString() != expectedIds) {
+                    val raw = item.str("vod_id").ifEmpty { "缺失" }
+                    throw IllegalStateException(
+                        "$modeTag：详情编号不符（请求 ids=$expectedIds，返回 vod_id=$raw）"
+                    )
+                }
             }
             val channels = parsePlayUrls(item.str("vod_play_url"))
             val desc = item.str("vod_blurb").ifBlank { item.str("vod_content") }

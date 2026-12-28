@@ -131,4 +131,22 @@ class CmsSourceTest {
         val other = """{"code":1,"list":[{"vod_id":220269,"vod_name":"某番","vod_play_url":"第01集${'$'}https://x/1.m3u8"}]}"""
         assertEquals("某番", CmsSource.parseCmsDetail(other, "Lz").title)
     }
+
+    @Test
+    fun `detail without vod id is rejected when expected id is present`() {
+        val missing = """{"code":1,"list":[{"vod_name":"某番","vod_play_url":"第01集${'$'}https://x/1.m3u8"}]}"""
+        val e = assertThrows(IllegalStateException::class.java) {
+            CmsSource.parseCmsDetail(missing, "Lz", expectedIds = "180183")
+        }
+        assertTrue(e.message.orEmpty().contains("详情编号不符"))
+    }
+
+    @Test
+    fun `detail with a non numeric vod id is rejected when expected id is present`() {
+        val bad = """{"code":1,"list":[{"vod_id":"abc","vod_name":"某番","vod_play_url":"第01集${'$'}https://x/1.m3u8"}]}"""
+        val e = assertThrows(IllegalStateException::class.java) {
+            CmsSource.parseCmsDetail(bad, "Lz", expectedIds = "180183")
+        }
+        assertTrue(e.message.orEmpty().contains("详情编号不符"))
+    }
 }

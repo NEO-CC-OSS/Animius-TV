@@ -5,10 +5,10 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -129,8 +129,14 @@ internal class CmsSourcesLoader(
     @Volatile
     private var lastBackgroundAttemptAtMs = 0L
 
-    /** 同一时刻只允许一个后台刷新 */
-    private val refreshing = AtomicBoolean(false)
+    /** 同一时刻只允许一个刷新（后台刷新与 load() 共用同一次拉取） */
+    private val pulling = AtomicBoolean(false)
+
+    /** 正在进行的拉取（单飞）：后台刷新与 load() 复用同一个任务，不发起第二轮 */
+    @Volatile
+    private var pullInFlight: Deferred<Unit>? = null
+
+    private val pullLock = Any()
 
     /** 进程内已解析的清单：详情页每次请求都会问一次候选域名，别每次都读文件+解析 */
     @Volatile
@@ -152,12 +158,6 @@ internal class CmsSourcesLoader(
         return cachedWhitelistNoRefresh(modeTag)
     }
 
-    /** 启动 / 回到前台调用：清单（24 h）过期就后台刷新 */
-    fun refreshIfStale() {
-        if (isFresh()) return
-        launchBackgroundRefreshIfNeeded()
-    }
-
     /** 启动 / 回到前台 / 选源读取白名单时调用：白名单缓存（6 h）过期就后台刷新 */
     fun refreshIfWhitelistStale() {
         if (isWhitelistFresh()) return
@@ -177,19 +177,36 @@ internal class CmsSourcesLoader(
 
     private fun launchBackgroundRefreshIfNeeded() {
         if (now() - lastBackgroundAttemptAtMs < FAILURE_BACKOFF_MS) return
-        if (!refreshing.compareAndSet(false, true)) return
-        lastBackgroundAttemptAtMs = now()
-        scope.launch {
+        synchronized(pullLock) {
+            if (pullInFlight?.isActive == true) return
+            lastBackgroundAttemptAtMs = now()
+            launchPullLocked(REFRESH_MODE_TAG)
+        }
+    }
+
+    /**
+     * 发起一次拉取（单飞）：已有拉取在进行时直接复用同一个任务，不发起第二轮。
+     * 必须在 [pullLock] 内调用。
+     */
+    private fun launchPullLocked(modeTag: String): Deferred<Unit>? {
+        val current = pullInFlight
+        if (current != null && current.isActive) return current
+        if (!pulling.compareAndSet(false, true)) return pullInFlight?.takeIf { it.isActive }
+        val job = scope.async<Unit> {
             try {
-                pull(REFRESH_MODE_TAG)
+                pull(modeTag)
+                Unit
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                log("CMS sources refresh crashed: ${t.javaClass.simpleName}: ${t.message.orEmpty().take(80)}")
+                // 拉取跑在应用级作用域：没人 await 时异常必须在这里兜住并留日志
+                log("CMS sources pull crashed: ${t.javaClass.simpleName}: ${t.message.orEmpty().take(80)}")
             } finally {
-                refreshing.set(false)
+                pulling.set(false)
             }
         }
+        pullInFlight = job
+        return job
     }
 
     /**
@@ -204,22 +221,13 @@ internal class CmsSourcesLoader(
         if (isFresh()) return cached
         if (now() - lastAttemptAtMs < FAILURE_BACKOFF_MS) return cached
         lastAttemptAtMs = now()
-        refreshing.set(true)
-        // 拉取跑在应用级作用域：grace 到点后没人 await，异常必须在这里兜住并留日志，
-        // 否则 SupervisorJob 会把非取消异常静默吞掉（2026-10-23 审查 should-fix）。
-        val job = scope.async {
-            try {
-                pull(modeTag)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                log("CMS sources pull crashed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(80)}")
-                emptyList()
-            } finally {
-                refreshing.set(false)
-            }
+        // 2.1.1 / 11 QA 复审：load() 与后台刷新走同一单飞——已有拉取在跑就等它（grace 内），
+        // 不再另起第二轮；grace 到点后拉取仍在应用级作用域继续，成功写缓存、下次直接用。
+        val job = synchronized(pullLock) { launchPullLocked(modeTag) }
+        val result = withTimeoutOrNull(graceMs) {
+            job?.join()
+            cachedAll(modeTag)
         }
-        val result = withTimeoutOrNull(graceMs) { job.await() }
         return result?.takeIf { it.isNotEmpty() } ?: cached
     }
 
