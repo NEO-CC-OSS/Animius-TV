@@ -20,6 +20,7 @@ import androidx.core.view.ViewCompat
 import androidx.navigation.compose.rememberNavController
 import com.lanlinju.animius.presentation.navigation.AnimeNavHost
 import com.lanlinju.animius.presentation.navigation.Screen
+import com.lanlinju.animius.presentation.screen.main.rememberMainTabState
 import com.lanlinju.animius.presentation.screen.crash.CrashActivity
 import com.lanlinju.animius.presentation.theme.AnimeTheme
 import com.lanlinju.animius.data.remote.parse.CmsSource
@@ -81,6 +82,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(modifier: Modifier = Modifier) {
     val navController = rememberNavController()
+    // 2.1.1 / 13：主页页签选中状态放在 NavHost 之外持有（进详情页时 MainScreen 会离开组合，
+    // 返回时选中页签不能丢；它同时是侧栏高亮与 pager 内容的唯一事实来源）。
+    val mainTabState = rememberMainTabState()
 
     // TV 键盘/遥控器长按会导致按键重复(KeyDown repeat)，若组件未过滤重复事件，
     // 一次按压会连发数十次 navigate，把返回栈压满同一路由页——表现为"按返回原地跳转"。
@@ -101,6 +105,7 @@ private fun App(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         navController = navController,
+        mainTabState = mainTabState,
         onNavigateToAnimeDetail = { detailUrl, mode ->
             navigateDebounced(Screen.AnimeDetail(detailUrl, mode))
         },
@@ -156,4 +161,3 @@ private fun App(modifier: Modifier = Modifier) {
         },
     )
 }
-

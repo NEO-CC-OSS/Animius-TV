@@ -106,6 +106,9 @@ import com.lanlinju.animius.R as Res
 fun HomeScreen(
     onNavigateToAnimeDetail: (detailUrl: String, mode: SourceMode) -> Unit,
     onNavigateToMetadataDetail: (metadataId: Long, title: String) -> Unit = { _, _ -> },
+    // 2.1.1 / 13：本页是否是主页外层 pager 的当前页；邻页/预取组合时不做跨导航焦点恢复
+    // （否则会把焦点抢到别的页，导致返回错页/画面抖动）。默认 true 兼容直接调用。
+    isActivePage: () -> Boolean = { true },
 ) {
     val homeViewModel = hiltViewModel<HomeViewModel>()
     // 2026-10-22 设备统一：手机/平板与 TV 一样只吃轻包元数据三行
@@ -161,6 +164,7 @@ fun HomeScreen(
                             useGridLayout = useGridLayout,
                             isWideScreen = isWideScreen,
                             homeBackgroundColor = homeBackgroundColor,
+                            isActivePage = isActivePage,
                             onItemClick = { anime ->
                                 if (anime.metadataId > 0) {
                                     onNavigateToMetadataDetail(anime.metadataId, anime.title)
@@ -187,7 +191,8 @@ private fun HomeContent(
     isWideScreen: Boolean,
     homeBackgroundColor: Color,
     onItemClick: (Anime) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isActivePage: () -> Boolean = { true },
 ) {
     Column(modifier = modifier) {
         HomeBackgroundSpacer(isWideScreen, useGridLayout)
@@ -203,7 +208,8 @@ private fun HomeContent(
             if (useGridLayout) {
                 GridLayoutTabs(
                     data = data,
-                    onItemClick = onItemClick
+                    onItemClick = onItemClick,
+                    isActivePage = isActivePage,
                 )
             } else {
                 // TV 焦点恢复（默认布局）：记录最后聚焦的行/卡片，从详情页返回时恢复
@@ -213,6 +219,8 @@ private fun HomeContent(
                 val itemRequesters = remember { mutableMapOf<Long, FocusRequester>() }
                 LaunchedEffect(Unit) {
                     delay(250) // 等列表完成首帧组合，requester 才有附着节点
+                    // 2.1.1 / 13：外层页签不是本页（邻页/预取组合）时不抢焦点
+                    if (!isActivePage()) return@LaunchedEffect
                     val row = lastFocusedRow.intValue
                     val item = lastFocusedItem.intValue
                     val requester = itemRequesters[row * 100000L + item]
@@ -248,7 +256,8 @@ private fun HomeContent(
 @Composable
 private fun GridLayoutTabs(
     data: List<Home>,
-    onItemClick: (Anime) -> Unit
+    onItemClick: (Anime) -> Unit,
+    isActivePage: () -> Boolean = { true },
 ) {
     val pagerState = rememberPagerState(pageCount = { data.size })
     val scope = rememberCoroutineScope()
@@ -306,6 +315,8 @@ private fun GridLayoutTabs(
         val itemRequesters = remember { mutableMapOf<Int, FocusRequester>() }
         LaunchedEffect(Unit) {
             delay(250) // 等 grid 完成首帧组合，requester 才有附着节点
+            // 2.1.1 / 13：外层页签不是本页时不抢焦点（邻页/预取组合）
+            if (!isActivePage()) return@LaunchedEffect
             // 邻页也保持组合，多页同时恢复会互相抢焦点；只允许本页是当前显示页时恢复
             if (pagerState.currentPage != page) return@LaunchedEffect
             val saved = lastFocusedIndex.intValue

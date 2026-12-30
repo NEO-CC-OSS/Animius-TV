@@ -138,6 +138,9 @@ fun WeekScreen(
     onNavigateToSearch: () -> Unit,
     onNavigateToAppearance: () -> Unit,
     onNavigateToDanmakuSettings: () -> Unit,
+    // 2.1.1 / 13：本页是否是主页外层 pager 的当前页；邻页/预取组合时不做跨导航焦点恢复
+    // （否则会把焦点抢到别的页，导致返回错页/画面抖动）。默认 true 兼容直接调用。
+    isActivePage: () -> Boolean = { true },
 ) {
     val viewModel = hiltViewModel<WeekViewModel>()
     val weekDataState by viewModel.weekDataMap.collectAsState()
@@ -243,6 +246,7 @@ fun WeekScreen(
                                 list = list,
                                 page = page,
                                 pagerState = pagerState,
+                                isActivePage = isActivePage,
                                 onItemClicked = { anime ->
                                     val metadataShown =
                                         metadataInfo.origin == WeekDataOrigin.Metadata ||
@@ -325,7 +329,8 @@ fun WeekList(
     page: Int,
     pagerState: PagerState,
     onItemClicked: (Anime) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isActivePage: () -> Boolean = { true },
 ) {
     val context = LocalContext.current
     val isWideScreen = isWideScreen(context)
@@ -351,6 +356,8 @@ fun WeekList(
     val itemRequesters = remember { mutableMapOf<Int, FocusRequester>() }
     LaunchedEffect(Unit) {
         delay(250) // 等 grid 完成首帧组合，requester 才有附着节点
+        // 2.1.1 / 13：外层页签不是本页（邻页/预取组合）时不抢焦点
+        if (!isActivePage()) return@LaunchedEffect
         // 邻页（beyondViewportPageCount）也保持组合，多页同时恢复会互相抢焦点；
         // 只允许「本页是当前显示页」时恢复
         if (pagerState.currentPage != page) return@LaunchedEffect

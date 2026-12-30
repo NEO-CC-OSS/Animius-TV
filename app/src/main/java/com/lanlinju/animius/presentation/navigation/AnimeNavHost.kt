@@ -14,6 +14,8 @@ import com.lanlinju.animius.presentation.screen.download.DownloadScreen
 import com.lanlinju.animius.presentation.screen.downloaddetail.DownloadDetailScreen
 import com.lanlinju.animius.presentation.screen.history.HistoryScreen
 import com.lanlinju.animius.presentation.screen.main.MainScreen
+import com.lanlinju.animius.presentation.screen.main.MainTabState
+import com.lanlinju.animius.presentation.screen.main.rememberMainTabState
 import com.lanlinju.animius.presentation.screen.search.SearchScreen
 import com.lanlinju.animius.presentation.screen.settings.AppearanceScreen
 import com.lanlinju.animius.presentation.screen.settings.DanmakuSettingsScreen
@@ -24,6 +26,8 @@ import com.lanlinju.animius.util.SourceMode
 fun AnimeNavHost(
     modifier: Modifier = Modifier,
     navController: NavHostController,
+    // 2.1.1 / 13：主页页签状态由 App 级持有并传入，进详情返回不丢
+    mainTabState: MainTabState = rememberMainTabState(),
     onNavigateToAnimeDetail: (detailUrl: String, mode: SourceMode) -> Unit,
     onNavigateToMetadataDetail: (metadataId: Long, title: String) -> Unit,
     onNavigateToMetadataDetailInSource: (metadataId: Long, title: String, source: SourceMode) -> Unit,
@@ -53,6 +57,7 @@ fun AnimeNavHost(
                 onNavigateToDownload = onNavigateToDownload,
                 onNavigateToAppearance = onNavigateToAppearance,
                 onNavigateToDanmakuSettings = onNavigateToDanmakuSettings,
+                tabState = mainTabState,
             )
         }
         composable<Screen.AnimeDetail> {
