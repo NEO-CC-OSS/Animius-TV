@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated_at": "2026-12-30T01:24:58Z",
+ "updated_at": "2026-12-31T01:11:26Z",
  "sources": {
   "Lz": {
    "domains": [
@@ -12,14 +12,16 @@
   "Bf": {
    "domains": [
     "https://api.guangsuapi.com/",
+    "https://hhzyapi.com/",
     "https://api.apibdzy.com/",
     "https://bfzyapi.com/"
    ]
   },
   "Md": {
    "domains": [
-    "https://api.apibdzy.com/",
     "https://hhzyapi.com/",
+    "https://api.guangsuapi.com/",
+    "https://api.apibdzy.com/",
     "https://www.mdzyapi.com/"
    ]
   }
