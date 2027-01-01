@@ -1149,14 +1149,16 @@ jobs:
           echo "cover refs: $(wc -l < cover_refs.txt), missing: $missing"
           # 网络整体失败时不要把上一版（有封面）的轻包覆盖掉：周表封面数骤降即中止
           new_weekly_covers="$(jq '[.days[].items[] | select(has("cover"))] | length' index.new.json)"
+          new_weekly_items="$(jq '[.days[].items[]] | length' index.new.json)"
           prev_weekly_covers=0
+          prev_weekly_items=0
           if [ -f prev/index.json ]; then
             prev_weekly_covers="$(jq '[.days[].items[] | select(has("cover"))] | length' prev/index.json 2>/dev/null || echo 0)"
+            prev_weekly_items="$(jq '[.days[].items[]] | length' prev/index.json 2>/dev/null || echo 0)"
           fi
-          echo "weekly covers: new=${new_weekly_covers} previous=${prev_weekly_covers}"
-          if [ "$prev_weekly_covers" -ge 50 ]; then
-            threshold=$((prev_weekly_covers * 8 / 10))
-            test "$new_weekly_covers" -ge "$threshold"
+          echo "weekly covers: new=${new_weekly_covers}/${new_weekly_items} previous=${prev_weekly_covers}/${prev_weekly_items}"
+          if [ "$prev_weekly_covers" -ge 50 ] && [ "$prev_weekly_items" -gt 0 ] && [ "$new_weekly_items" -gt 0 ]; then
+            test $((new_weekly_covers * prev_weekly_items * 10)) -ge $((prev_weekly_covers * new_weekly_items * 8))
           fi
           # 旧包结构不变
           jq -e '(.schema == 1) and (.days | length == 7)' calendar.new.json > /dev/null
